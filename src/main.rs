@@ -13,20 +13,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::{
-    Align, AnyWindowSpec, App, AppSpec, DisplayTarget, KeyPolicy, OverlayInput, OverlayLevel,
+    AnyWindowSpec, App, AppSpec, DisplayTarget, KeyPolicy, OverlayInput, OverlayLevel,
     OverlayOptions, OverlayPlacement, OverlaySpec, RendererKind, RunOptions, ScreenEdge,
     WindowOptions, WindowSpec,
 };
 
 use crate::config::AppConfig;
 use crate::state::{
-    AgentActivity, FormFactor, HardwareOsdKind, IslandMode, IslandState, MonitorPolicy, WidgetTab,
+    AgentActivity, ControlSection, DevSection, DropSection, FormFactor, FullscreenBehavior,
+    HardwareOsdKind, IslandMode, IslandState, MonitorPolicy, PowerProfile, Room, WidgetTab,
 };
 use crate::theme::ThemePreset;
 use crate::ui::settings::{SettingsSection, SettingsState};
 use crate::win::tray::TrayContext;
 
-const CANVAS_SIZE: (f32, f32) = (530.0, 260.0);
+const CANVAS_SIZE: (f32, f32) = (590.0, 260.0);
 const SETTINGS_SIZE: (f32, f32) = (720.0, 480.0);
 const MIRROR_SIZE: (f32, f32) = (380.0, 300.0);
 
@@ -274,16 +275,120 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.system.mic_muted = true;
                 s.system.clock = "01:30".into();
             }),
+            ("cove-now", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.ambient_rim_glow = true;
+                s.mode = IslandMode::Expanded;
+                s.open_room(Room::Now);
+                s.system.date_label = "THU 10 DEC".into();
+                s.system.weather_label = Some("24° Clear".into());
+                s.media.available = true;
+                s.media.playing = true;
+                s.media.accent_color = Some(theme::srgb(244, 114, 182, 1.0));
+                s.media.source_app = "Spotify".into();
+                s.media.title = "Midnight City".into();
+                s.media.artist = "M83".into();
+                s.media.position_secs = 74.0;
+                s.media.duration_secs = 243.0;
+                let (entries, offset_sec) = media::lyrics::parse_lrc_text(
+                    "[01:10.00]Waiting in a car\n[01:13.50]Waiting for a ride in the dark\n[01:18.00]The night city grows",
+                );
+                s.lyrics = media::lyrics::LyricsTrack {
+                    track_key: s.media.track_key(),
+                    entries,
+                    offset_sec,
+                    status: media::lyrics::LyricsStatus::Ready,
+                };
+                s.push_session_event(
+                    "claude:cove".into(),
+                    "Claude Code".into(),
+                    "cove".into(),
+                    Some(4242),
+                    "Edit".into(),
+                    "src/ui/now.rs (+124 -18)".into(),
+                    AgentActivity::Editing,
+                );
+                s.timer.total_secs = 25 * 60;
+                s.timer.remaining_secs = 21 * 60 + 18;
+                s.timer.running = true;
+                s.focus_task_edit.text = "Ship Cove Horizon".into();
+            }),
+            ("cove-dev", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.ambient_rim_glow = true;
+                s.mode = IslandMode::Expanded;
+                s.open_dev_sub(DevSection::Agents);
+                s.system.date_label = "THU 10 DEC".into();
+                s.system.weather_label = Some("24° Clear".into());
+                s.push_session_event(
+                    "opencode:api".into(),
+                    "OpenCode".into(),
+                    "api-gateway".into(),
+                    None,
+                    "Read".into(),
+                    "src/routes/auth.ts".into(),
+                    AgentActivity::Reading,
+                );
+                s.push_session_event(
+                    "claude:cove".into(),
+                    "Claude Code".into(),
+                    "cove".into(),
+                    Some(4242),
+                    "Edit".into(),
+                    "src/ui/control.rs".into(),
+                    AgentActivity::Editing,
+                );
+            }),
+            ("cove-drop", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.ambient_rim_glow = true;
+                s.mode = IslandMode::Expanded;
+                s.open_drop_sub(DropSection::Shelf);
+                s.system.date_label = "THU 10 DEC".into();
+                s.add_dropped_files(&[
+                    PathBuf::from("C:/Projects/cove-horizon-spec.pdf"),
+                    PathBuf::from("C:/Projects/mockup-v2.png"),
+                ]);
+            }),
+            ("cove-control", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.ambient_rim_glow = true;
+                s.mode = IslandMode::Expanded;
+                s.open_control_sub(ControlSection::Center);
+                s.system.date_label = "THU 10 DEC".into();
+                s.system.weather_label = Some("24° Clear".into());
+                s.system.brightness_percent = 82;
+                s.system.volume_percent = 68;
+                s.system.cpu_percent = 14;
+                s.system.memory_percent = 46;
+                s.system.battery_percent = Some(86);
+                s.system.night_light = true;
+                s.system.power_profile = PowerProfile::Balanced;
+            }),
+            ("cove-micro-fs", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.mode = IslandMode::Compact;
+                s.fullscreen_behavior = FullscreenBehavior::MicroTelemetry;
+                s.fullscreen_active = true;
+                s.system.cpu_percent = 14;
+                s.system.memory_percent = 46;
+                s.system.clock = "12:30".into();
+            }),
             ("expanded-timer", |s| {
                 s.form_factor = FormFactor::DockedNotch;
                 s.mode = IslandMode::Expanded;
-                s.tab = WidgetTab::Timer;
+                s.open_control_sub(ControlSection::Focus);
                 s.timer.total_secs = 25 * 60;
                 s.timer.remaining_secs = 18 * 60 + 42;
                 s.timer.running = true;
             }),
         ],
-        ..AppSpec::new("Rune Island", CANVAS_SIZE, IslandState::default, ui::view)
+        ..AppSpec::new("Cove", CANVAS_SIZE, IslandState::default, ui::view)
     }
 }
 
@@ -313,12 +418,12 @@ fn settings_app_spec_with(init: fn() -> SettingsState) -> AppSpec<SettingsState>
                 s.section = SettingsSection::License;
             }),
         ],
-        ..AppSpec::new("Rune Island Settings", SETTINGS_SIZE, init, ui::settings::view)
+        ..AppSpec::new("Cove Settings", SETTINGS_SIZE, init, ui::settings::view)
     }
 }
 
 fn mirror_app_spec_with(init: fn() -> ui::mirror::MirrorState) -> AppSpec<ui::mirror::MirrorState> {
-    AppSpec::new("Rune Island Pre-Call Mirror", MIRROR_SIZE, init, ui::mirror::view)
+    AppSpec::new("Cove Pre-Call Mirror", MIRROR_SIZE, init, ui::mirror::view)
 }
 
 fn main() {
@@ -370,14 +475,14 @@ fn main() {
         let mut app = App::new(app_spec()).windowless();
         let app_handle = app.handle();
 
-        let overlay_spec = OverlaySpec::new("Rune Island", CANVAS_SIZE, ui::view)
+        let overlay_spec = OverlaySpec::new("Cove", CANVAS_SIZE, ui::view)
             .options(OverlayOptions {
                 display: display.clone(),
                 follow_pointer,
                 placement: Some(OverlayPlacement::Edge {
                     edge: ScreenEdge::Top,
                     margin: 0.0,
-                    align: Align::Center,
+                    align: cfg.edge_align.to_rune(),
                     inset: 0.0,
                 }),
                 level: OverlayLevel::AboveOverlays,
@@ -430,6 +535,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::EdgeAlign;
     use std::sync::mpsc;
     use rune::{Env, Runtime};
 
@@ -441,11 +547,15 @@ mod tests {
         let cfg = AppConfig {
             form_factor: FormFactor::FloatingPill,
             monitor_policy: MonitorPolicy::PrimaryOnly,
+            edge_align: EdgeAlign::Right,
             theme: ThemePreset::LiquidGlass,
+            ambient_rim_glow: false,
             auto_hide_fullscreen: false,
+            fullscreen_behavior: FullscreenBehavior::MicroTelemetry,
             show_hardware_osd: true,
             show_mascot: false,
             show_lyrics_in_pill: false,
+            show_weather: false,
             sound_cues: false,
             auto_dnd_focus: false,
         };
@@ -776,5 +886,37 @@ mod tests {
         assert_eq!(win::downloads::format_bytes(2_500_000), "2.4 MB");
 
         assert!(qr_drop::build_qr_pixels("http://192.168.1.10:50000/abc", 3).is_some());
+    }
+
+    #[test]
+    fn cove_horizon_rooms_alignment_and_weather_parser_work() {
+        let mut state = IslandState::default();
+        assert_eq!(state.room, Room::Now);
+        assert_eq!(state.edge_align, EdgeAlign::Center);
+        state.cycle_edge_align();
+        assert_eq!(state.edge_align, EdgeAlign::Right);
+        state.cycle_edge_align();
+        assert_eq!(state.edge_align, EdgeAlign::Left);
+
+        state.open_control_sub(ControlSection::Center);
+        assert_eq!(state.room, Room::Control);
+        assert_eq!(state.control_sub, ControlSection::Center);
+
+        state.set_brightness(75);
+        assert_eq!(state.system.brightness_percent, 75);
+        assert!(matches!(
+            state.active_osd().map(|o| o.kind),
+            Some(HardwareOsdKind::Brightness { percent: 75 })
+        ));
+
+        assert_eq!(
+            win::control::parse_wttr_response("+24°C|Clear\n").as_deref(),
+            Some("24°C Clear")
+        );
+        assert_eq!(
+            win::control::parse_wttr_response("-3°C|Partly cloudy").as_deref(),
+            Some("-3°C Partly cloudy")
+        );
+        assert!(win::control::parse_wttr_response("bad").is_none());
     }
 }

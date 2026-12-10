@@ -13,7 +13,7 @@ pub fn open_mirror_window() {
         use windows::core::w;
 
         unsafe {
-            if let Ok(hwnd) = FindWindowW(None, w!("Rune Island Pre-Call Mirror"))
+            if let Ok(hwnd) = FindWindowW(None, w!("Cove Pre-Call Mirror"))
                 && !hwnd.0.is_null()
             {
                 let _ = ShowWindow(hwnd, SW_RESTORE);

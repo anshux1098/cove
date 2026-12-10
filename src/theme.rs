@@ -423,3 +423,21 @@ pub static ICON_CLOSE: Icon = Icon {
     view: 24.0,
     body: r#"<path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>"#,
 };
+
+pub static ICON_SUN: Icon = Icon {
+    name: "sun",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="4.2" fill="currentColor"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
+pub static ICON_MOON: Icon = Icon {
+    name: "moon",
+    view: 24.0,
+    body: r#"<path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10z" fill="currentColor"/>"#,
+};
+
+pub static ICON_CAMERA: Icon = Icon {
+    name: "camera",
+    view: 24.0,
+    body: r#"<rect x="3.5" y="6.5" width="17" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12.5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 6.5l1.2-2h4.6l1.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>"#,
+};

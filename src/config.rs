@@ -2,20 +2,25 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::{FormFactor, MonitorPolicy};
+use crate::state::{EdgeAlign, FormFactor, FullscreenBehavior, MonitorPolicy};
 use crate::theme::ThemePreset;
 
-/// Persistent user configuration stored in `%APPDATA%\RuneIsland\config.json`.
+/// Persistent user configuration stored in `%APPDATA%\Cove\config.json`
+/// (automatically migrates/reads legacy `%APPDATA%\RuneIsland\config.json` on first load).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AppConfig {
     pub form_factor: FormFactor,
+    pub edge_align: EdgeAlign,
     pub monitor_policy: MonitorPolicy,
     pub theme: ThemePreset,
+    pub ambient_rim_glow: bool,
     pub auto_hide_fullscreen: bool,
+    pub fullscreen_behavior: FullscreenBehavior,
     pub show_hardware_osd: bool,
     pub show_mascot: bool,
     pub show_lyrics_in_pill: bool,
+    pub show_weather: bool,
     pub sound_cues: bool,
     pub auto_dnd_focus: bool,
 }
@@ -24,12 +29,16 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             form_factor: FormFactor::DockedNotch,
+            edge_align: EdgeAlign::Center,
             monitor_policy: MonitorPolicy::FollowActive,
             theme: ThemePreset::PureVoid,
+            ambient_rim_glow: true,
             auto_hide_fullscreen: true,
+            fullscreen_behavior: FullscreenBehavior::AutoHide,
             show_hardware_osd: true,
             show_mascot: true,
             show_lyrics_in_pill: true,
+            show_weather: true,
             sound_cues: true,
             auto_dnd_focus: true,
         }
@@ -41,11 +50,23 @@ impl AppConfig {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
+        base.join("Cove").join("config.json")
+    }
+
+    fn legacy_config_path() -> PathBuf {
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
         base.join("RuneIsland").join("config.json")
     }
 
     pub fn load() -> Self {
-        Self::load_from(&Self::config_path())
+        let primary = Self::config_path();
+        if primary.exists() {
+            Self::load_from(&primary)
+        } else {
+            Self::load_from(&Self::legacy_config_path())
+        }
     }
 
     pub fn save(&self) {
@@ -69,7 +90,7 @@ impl AppConfig {
     }
 }
 
-/// Persistent Focus Task + Quick Scratchpad stored locally in `%APPDATA%\RuneIsland\scratchpad.json`.
+/// Persistent Focus Task + Quick Scratchpad stored locally in `%APPDATA%\Cove\scratchpad.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ScratchpadData {
@@ -82,11 +103,21 @@ impl ScratchpadData {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        base.join("RuneIsland").join("scratchpad.json")
+        base.join("Cove").join("scratchpad.json")
     }
 
     pub fn load() -> Self {
-        Self::load_from(&Self::scratchpad_path())
+        let primary = Self::scratchpad_path();
+        if primary.exists() {
+            Self::load_from(&primary)
+        } else {
+            let legacy = std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join("RuneIsland")
+                .join("scratchpad.json");
+            Self::load_from(&legacy)
+        }
     }
 
     pub fn save(&self) {

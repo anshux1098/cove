@@ -1,24 +1,29 @@
 pub mod agent;
 pub mod clipboard;
 pub mod compact;
+pub mod control;
+pub mod dev;
+pub mod drop_room;
 pub mod hud;
 pub mod mascot;
-pub mod media;
 pub mod mirror;
+pub mod now;
 pub mod ports;
 pub mod settings;
 pub mod shelf;
-pub mod system;
 pub mod timer;
 
 use rune::{Color, Cx, El, MotionIntent, col, el, icon, row, spacer, text};
 
-use crate::state::{AgentActivity, FormFactor, IslandMode, IslandState, VolumeCommand, WidgetTab};
+use crate::state::{
+    AgentActivity, DropSection, FormFactor, FullscreenBehavior, IslandMode, IslandState, Room,
+    VolumeCommand,
+};
 use crate::theme::{self, SHADOW, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, ThemePreset};
 
-/// Root Rune view for the transparent top-center overlay canvas.
+/// Root Rune view for the Cove Horizon overlay canvas.
 ///
-/// Priority Arbiter: `Approval > Hardware OSD > Toast > Active Agent > Live Lyrics > Timer > Media`
+/// Priority Arbiter: `Approval > Hardware OSD > Banners > Toast > Active Agent > Live Lyrics > Timer > Media`
 pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
     let needs_tick = s.timer.running
         || s.toast.is_some()
@@ -26,7 +31,8 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
         || s.port_banner.is_some()
         || s.download_banner.is_some()
         || (s.mode == IslandMode::Expanded
-            && s.tab == WidgetTab::Shelf
+            && s.room == Room::Drop
+            && s.drop_sub == DropSection::Shelf
             && s.qr_drop.is_some())
         || s.media.playing
         || s.activity.is_busy();
@@ -34,6 +40,9 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
 
     let is_notch = s.form_factor == FormFactor::DockedNotch;
     let tok = theme::surface_tokens(s.theme, is_notch);
+    let is_micro_fs = s.fullscreen_active
+        && s.fullscreen_behavior == FullscreenBehavior::MicroTelemetry
+        && s.mode == IslandMode::Compact;
     let has_osd = s.active_osd().is_some();
     let has_port_banner = s.active_port_banner().is_some();
     let has_dl_banner = s.active_download_banner().is_some();
@@ -43,20 +52,30 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
 
     let (w, h, base_r) = match s.mode {
         IslandMode::Compact => {
-            if has_osd {
-                (292.0, 38.0, 19.0)
+            if is_micro_fs {
+                (198.0, 26.0, 13.0)
+            } else if has_osd {
+                (296.0, 38.0, 19.0)
             } else if has_port_banner || has_dl_banner {
-                (376.0, 40.0, 20.0)
+                (378.0, 40.0, 20.0)
             } else if has_live_lyric {
-                (318.0, 38.0, 19.0)
+                (322.0, 38.0, 19.0)
             } else {
-                (if is_notch { 236.0 } else { 248.0 }, 36.0, 18.0)
+                (if is_notch { 238.0 } else { 250.0 }, 36.0, 18.0)
             }
         }
-        IslandMode::Peek => (if has_port_banner || has_dl_banner { 378.0 } else { 348.0 }, 42.0, 21.0),
-        IslandMode::QuickMenu => (522.0, 52.0, 24.0),
-        IslandMode::Approval => (468.0, 178.0, 26.0),
-        IslandMode::Expanded => (468.0, 226.0, 26.0),
+        IslandMode::Peek => (
+            if has_port_banner || has_dl_banner {
+                380.0
+            } else {
+                352.0
+            },
+            42.0,
+            21.0,
+        ),
+        IslandMode::QuickMenu => (558.0, 52.0, 24.0),
+        IslandMode::Approval => (476.0, 182.0, 28.0),
+        IslandMode::Expanded => (476.0, 232.0, 28.0),
     };
     let radius = (base_r * tok.corner_radius_mul).min(h * 0.5);
 
@@ -75,21 +94,34 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
 
     let act_color = theme::activity_color(s.activity);
     let media_accent = s.media.accent_color;
+    let vivid = s.ambient_rim_glow;
+    let rim_width = if vivid && !is_micro_fs { 1.3 } else { 1.0 };
+
     let (rim_top, rim_bottom) = if s.drag_hovering {
-        (tok.accent_primary.alpha(0.85), tok.accent_primary.alpha(0.35))
+        (tok.accent_primary.alpha(0.90), tok.accent_primary.alpha(0.42))
     } else if s.mode == IslandMode::Approval {
-        (theme::accent_amber().alpha(0.68), theme::accent_amber().alpha(0.24))
+        (theme::accent_amber().alpha(0.78), theme::accent_amber().alpha(0.32))
     } else if s.activity.is_busy() {
+        let hi = if vivid { 0.68 } else { 0.44 };
+        let lo = if vivid { 0.36 } else { 0.22 };
         (
-            if is_notch { Color::TRANSPARENT } else { act_color.alpha(0.45) },
-            act_color.alpha(0.24),
+            if is_notch { Color::TRANSPARENT } else { act_color.alpha(hi) },
+            act_color.alpha(lo),
         )
     } else if s.media.playing
         && let Some(c) = media_accent
     {
+        let hi = if vivid { 0.62 } else { 0.40 };
+        let lo = if vivid { 0.32 } else { 0.18 };
         (
-            if is_notch { Color::TRANSPARENT } else { c.alpha(0.42) },
-            c.alpha(0.20),
+            if is_notch { Color::TRANSPARENT } else { c.alpha(hi) },
+            c.alpha(lo),
+        )
+    } else if vivid && !is_micro_fs {
+        let mist = tok.accent_primary;
+        (
+            if is_notch { Color::TRANSPARENT } else { mist.alpha(0.30) },
+            mist.alpha(0.18),
         )
     } else {
         (tok.rim_top, tok.rim_bottom)
@@ -113,40 +145,59 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
         pill = pill.fill(tok.fill);
     }
 
-    // Option 1 Pure Void ambient color bloom floating in pure #000000 void
-    if s.theme == ThemePreset::PureVoid {
+    // Cove Horizon Pure Void optical ambient blooms floating in pure #000000 void
+    if s.theme == ThemePreset::PureVoid && !is_micro_fs {
         if s.mode == IslandMode::Approval {
             pill = pill.radial_gradient(
                 [0.5, 0.10],
                 220.0,
                 [
-                    (0.0, theme::accent_amber().alpha(0.18)),
+                    (0.0, theme::accent_amber().alpha(0.20)),
                     (0.62, theme::accent_amber().alpha(0.03)),
                     (1.0, Color::TRANSPARENT),
                 ],
             );
-        } else if s.mode == IslandMode::Expanded && s.tab == WidgetTab::Media && (s.media.available || s.media.playing) {
+        } else if s.mode == IslandMode::Expanded
+            && s.room == Room::Now
+            && (s.media.available || s.media.playing)
+        {
             let glow = media_accent.unwrap_or_else(theme::accent_violet);
             pill = pill.radial_gradient(
-                [0.16, 0.44],
-                195.0,
+                [0.14, 0.48],
+                205.0,
                 [
-                    (0.0, glow.alpha(0.24)),
-                    (0.50, glow.alpha(0.06)),
+                    (0.0, glow.alpha(0.26)),
+                    (0.52, glow.alpha(0.06)),
                     (1.0, Color::TRANSPARENT),
                 ],
             );
-        } else if s.mode == IslandMode::Expanded && (s.activity.is_busy() || !s.sessions.is_empty()) {
+        } else if s.mode == IslandMode::Expanded
+            && s.room == Room::Dev
+            && (s.activity.is_busy() || !s.sessions.is_empty())
+        {
             let glow = s
                 .active_session()
                 .map(|sess| theme::activity_color(sess.activity))
                 .unwrap_or(act_color);
             pill = pill.radial_gradient(
-                [0.16, 0.28],
+                [0.18, 0.30],
+                190.0,
+                [
+                    (0.0, glow.alpha(0.16)),
+                    (0.58, glow.alpha(0.03)),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            );
+        } else if s.mode == IslandMode::Expanded
+            && s.room == Room::Control
+            && s.system.night_light
+        {
+            pill = pill.radial_gradient(
+                [0.72, 0.42],
                 185.0,
                 [
-                    (0.0, glow.alpha(0.15)),
-                    (0.58, glow.alpha(0.03)),
+                    (0.0, theme::accent_amber().alpha(0.14)),
+                    (0.60, theme::accent_amber().alpha(0.02)),
                     (1.0, Color::TRANSPARENT),
                 ],
             );
@@ -158,7 +209,7 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
     }
 
     let pill = pill
-        .border_gradient(1.0, rim_top, rim_bottom)
+        .border_gradient(rim_width, rim_top, rim_bottom)
         .shadow(if is_notch { 8.0 } else { 10.0 }, 24.0, SHADOW)
         .clip_corners(corners)
         .motion(spring)
@@ -206,7 +257,11 @@ fn quick_menu_view(s: &IslandState) -> El {
         crate::state::MonitorPolicy::FollowActive => "Active",
         crate::state::MonitorPolicy::PrimaryOnly => "Primary",
     };
-    let vol_pct = if s.system.muted { 0 } else { s.system.volume_percent };
+    let vol_pct = if s.system.muted {
+        0
+    } else {
+        s.system.volume_percent
+    };
     let mic_color = if s.system.mic_muted {
         theme::accent_rose()
     } else {
@@ -228,7 +283,7 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .label("Switch Notch or Pill form factor")
                 .hit()
                 .h(28.0)
-                .px(9.0)
+                .px(8.0)
                 .radius(14.0)
                 .fill(theme::accent_violet().alpha(0.22))
                 .hover_fill(theme::accent_violet().alpha(0.32))
@@ -239,12 +294,31 @@ fn quick_menu_view(s: &IslandState) -> El {
         )
         .child(
             el()
+                .key("qm-align")
+                .role("button")
+                .label("Cycle top-edge alignment")
+                .hit()
+                .h(28.0)
+                .px(8.0)
+                .radius(14.0)
+                .fill(tok.chip)
+                .hover_fill(tok.chip_hover)
+                .center()
+                .on_press(|s: &mut IslandState| s.cycle_edge_align())
+                .child(
+                    text(s.edge_align.label())
+                        .font(theme::font_caption())
+                        .color(TEXT_SECONDARY),
+                ),
+        )
+        .child(
+            el()
                 .key("qm-theme")
                 .role("button")
                 .label("Cycle surface theme")
                 .hit()
                 .h(28.0)
-                .px(9.0)
+                .px(8.0)
                 .radius(14.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
@@ -259,7 +333,7 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .label("Toggle monitor tracking policy")
                 .hit()
                 .h(28.0)
-                .px(9.0)
+                .px(8.0)
                 .radius(14.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
@@ -339,7 +413,7 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .label("Toggle Do Not Disturb")
                 .hit()
                 .h(28.0)
-                .px(8.0)
+                .px(7.5)
                 .radius(14.0)
                 .fill(if dnd_on {
                     theme::accent_amber().alpha(0.22)
@@ -350,7 +424,7 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_dnd())
                 .child(
-                    text(if dnd_on { "DND On" } else { "DND" })
+                    text(if dnd_on { "DND" } else { "Alert" })
                         .font(theme::font_caption())
                         .color(if dnd_on {
                             theme::accent_amber()
@@ -366,7 +440,7 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .label("Open Pre-Call Webcam Mirror")
                 .hit()
                 .h(28.0)
-                .px(8.0)
+                .px(7.5)
                 .radius(14.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
@@ -384,7 +458,7 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .label("Open Settings window")
                 .hit()
                 .h(28.0)
-                .px(9.0)
+                .px(8.0)
                 .radius(14.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
@@ -396,10 +470,10 @@ fn quick_menu_view(s: &IslandState) -> El {
             el()
                 .key("qm-quit")
                 .role("button")
-                .label("Quit Rune Island")
+                .label("Quit Cove")
                 .hit()
                 .h(28.0)
-                .px(9.0)
+                .px(8.0)
                 .radius(14.0)
                 .fill(theme::accent_rose().alpha(0.18))
                 .hover_fill(theme::accent_rose().alpha(0.28))
@@ -409,13 +483,17 @@ fn quick_menu_view(s: &IslandState) -> El {
         )
 }
 
+/// Concept A — "Cove Horizon":
+/// 1. Calm Whisper Top Bar (`THU 10 DEC · 24° Clear` on left; quiet `DND`, `Pin`, `×` on right)
+/// 2. Focused Room Body (`Now`, `Dev`, `Drop`, `Control`)
+/// 3. Centered Floating Spatial Pill Dock (`[● Now   Dev   Drop   Control]`)
 fn expanded_view(s: &IslandState) -> El {
     let tok = theme::surface_tokens(s.theme, s.form_factor == FormFactor::DockedNotch);
 
     let pin_fill = if s.pinned_open {
-        tok.accent_primary.alpha(0.22)
+        tok.accent_primary.alpha(0.20)
     } else {
-        tok.chip
+        Color::TRANSPARENT
     };
     let pin_fg = if s.pinned_open {
         tok.accent_primary
@@ -426,14 +504,35 @@ fn expanded_view(s: &IslandState) -> El {
     let media_iris = (s.media.playing && s.activity == AgentActivity::Idle)
         .then_some(s.media.accent_color.unwrap_or_else(|| tok.accent_primary));
 
+    let whisper_left = if s.show_weather {
+        if let Some(w) = &s.system.weather_label {
+            format!("{} · {w}", s.system.date_label)
+        } else {
+            s.system.date_label.clone()
+        }
+    } else {
+        s.system.date_label.clone()
+    };
+
     let header = row()
         .w_full()
-        .h(34.0)
-        .px(13.0)
+        .h(30.0)
+        .px(14.0)
         .gap(8.0)
         .items_center()
-        .child(mascot::view_tinted(s.activity, s.tick, s.hovered, 20.0, media_iris))
-        .child(tab_strip(s.tab, s.shelf_items.len(), &tok))
+        .child(mascot::view_tinted(
+            s.activity,
+            s.tick,
+            s.hovered,
+            18.0,
+            media_iris,
+        ))
+        .child(
+            text(whisper_left)
+                .font(theme::font_caption())
+                .color(TEXT_MUTED)
+                .truncate(),
+        )
         .child(spacer())
         .child(
             el()
@@ -445,7 +544,7 @@ fn expanded_view(s: &IslandState) -> El {
                 .px(7.0)
                 .radius(10.0)
                 .fill(if s.dnd_effective() {
-                    theme::accent_amber().alpha(0.22)
+                    theme::accent_amber().alpha(0.20)
                 } else {
                     Color::TRANSPARENT
                 })
@@ -453,7 +552,7 @@ fn expanded_view(s: &IslandState) -> El {
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_dnd())
                 .child(
-                    text(if s.dnd_effective() { "DND" } else { "Alert" })
+                    text(if s.dnd_effective() { "DND" } else { "Quiet" })
                         .font(theme::font_caption())
                         .color(if s.dnd_effective() {
                             theme::accent_amber()
@@ -466,7 +565,7 @@ fn expanded_view(s: &IslandState) -> El {
             el()
                 .key("pin-btn")
                 .role("button")
-                .label("Pin island open")
+                .label("Pin Cove open")
                 .hit()
                 .size(20.0, 20.0)
                 .radius(10.0)
@@ -480,11 +579,11 @@ fn expanded_view(s: &IslandState) -> El {
             el()
                 .key("collapse-btn")
                 .role("button")
-                .label("Collapse island")
+                .label("Collapse Cove")
                 .hit()
                 .size(20.0, 20.0)
                 .radius(10.0)
-                .fill(tok.chip)
+                .fill(Color::TRANSPARENT)
                 .hover_fill(tok.chip_hover)
                 .center()
                 .on_press(|s: &mut IslandState| {
@@ -495,153 +594,122 @@ fn expanded_view(s: &IslandState) -> El {
                 .child(icon(&theme::ICON_CLOSE, 9.5).color(TEXT_SECONDARY)),
         );
 
-    let body = match s.tab {
-        WidgetTab::Agent => agent::view(s),
-        WidgetTab::Media => media::view(s),
-        WidgetTab::Shelf => shelf::view(s),
-        WidgetTab::Clip => clipboard::view(s),
-        WidgetTab::Ports => ports::view(s),
-        WidgetTab::System => system::view(s),
-        WidgetTab::Timer => timer::view(s),
+    let body = match s.room {
+        Room::Now => now::view(s),
+        Room::Dev => dev::view(s),
+        Room::Drop => drop_room::view(s),
+        Room::Control => control::view(s),
     };
 
-    let mut root = col()
+    col()
         .w_full()
         .h_full()
-        .pb(10.0)
+        .pb(8.0)
         .child(header)
-        .child(el().w_full().h(1.0).fill(tok.divider))
-        .child(el().w_full().grow(1.0).px(14.0).pt(8.0).child(body));
-
-    if let Some(whisper) = agent_whisper(s, &tok) {
-        root = root.child(whisper);
-    }
-    root
-}
-
-fn agent_whisper(s: &IslandState, tok: &theme::SurfaceTokens) -> Option<El> {
-    if s.tab == WidgetTab::Agent {
-        return None;
-    }
-    let active: Vec<_> = s
-        .sessions
-        .iter()
-        .filter(|sess| sess.activity.is_busy() || sess.activity == AgentActivity::WaitingApproval)
-        .take(2)
-        .collect();
-    if active.is_empty() {
-        return None;
-    }
-
-    let mut items = row().gap(12.0).items_center();
-    for sess in active {
-        let dot = theme::activity_color(sess.activity);
-        let short = if sess.agent.contains("Claude") {
-            "Claude"
-        } else if sess.agent.contains("OpenCode") {
-            "OpenCode"
-        } else if sess.agent.contains("Codex") {
-            "Codex"
-        } else if sess.agent.contains("Antigravity") {
-            "Agy"
-        } else {
-            &sess.agent
-        };
-        items = items.child(
+        .child(el().w_full().h(1.0).fill(Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.06,
+        }))
+        .child(el().w_full().grow(1.0).px(14.0).pt(7.0).pb(4.0).child(body))
+        .child(
             row()
-                .gap(5.0)
+                .w_full()
+                .h(30.0)
                 .items_center()
-                .child(el().size(5.5, 5.5).radius(2.75).fill(dot))
-                .child(
-                    text(format!("{short} · {}", sess.activity.label()))
-                        .font(theme::font_caption())
-                        .color(TEXT_SECONDARY),
-                ),
-        );
-    }
-
-    Some(
-        row()
-            .key("agent-whisper-bar")
-            .role("button")
-            .label("Open active AI agent sessions")
-            .hit()
-            .w_full()
-            .h(20.0)
-            .px(14.0)
-            .items_center()
-            .hover_fill(tok.card_hover)
-            .on_press(|s: &mut IslandState| s.tab = WidgetTab::Agent)
-            .child(spacer())
-            .child(items)
-            .child(spacer()),
-    )
+                .child(spacer())
+                .child(spatial_dock(s, &tok))
+                .child(spacer()),
+        )
 }
 
-fn tab_strip(active: WidgetTab, shelf_count: usize, tok: &theme::SurfaceTokens) -> El {
-    let mut strip = row().key("tab-strip").items_center();
-    if tok.cardless {
-        strip = strip.gap(3.0);
-    } else {
-        strip = strip
-            .gap(2.0)
-            .padding(2.5)
-            .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
-            .fill(tok.card)
-            .border(1.0, tok.card_border);
-    }
+/// Centered floating 4-room spatial pill dock (`Now · Dev · Drop · Control`).
+fn spatial_dock(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
+    let has_busy_agent = s.activity.is_busy()
+        || s.sessions
+            .iter()
+            .any(|sess| sess.activity.is_busy() || sess.activity == AgentActivity::WaitingApproval);
+    let has_shelf = !s.shelf_items.is_empty();
 
-    for tab in WidgetTab::ALL {
-        let on = tab == active;
-        let fill = if tok.cardless {
-            Color::TRANSPARENT
-        } else if on {
+    let mut dock = row()
+        .key("spatial-dock")
+        .h(26.0)
+        .px(4.0)
+        .gap(3.0)
+        .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
+        .fill(if tok.cardless {
+            Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.04,
+            }
+        } else {
+            tok.card
+        })
+        .border(1.0, tok.card_border)
+        .items_center();
+
+    for room in Room::ALL {
+        let on = room == s.room;
+        let active_fill = if on {
             if tok.preset == ThemePreset::LiquidGlass {
-                Color { r: 1.0, g: 1.0, b: 1.0, a: 0.22 }
+                Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.24,
+                }
             } else {
-                Color { r: 1.0, g: 1.0, b: 1.0, a: 0.13 }
+                Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: 0.13,
+                }
             }
         } else {
             Color::TRANSPARENT
         };
-        let fg = if on { TEXT_PRIMARY } else { TEXT_MUTED };
-        let label = if tab == WidgetTab::Shelf && shelf_count > 0 {
-            format!("Shelf·{shelf_count}")
+
+        let dot_color = if on {
+            Some(tok.accent_primary)
+        } else if room == Room::Dev && has_busy_agent {
+            Some(theme::activity_color(s.activity))
+        } else if room == Room::Drop && has_shelf {
+            Some(tok.accent_primary.alpha(0.75))
         } else {
-            tab.short_label().to_owned()
+            None
         };
 
-        let mut btn = el()
-            .key(format!("tab-{}", tab.label()))
-            .role("button")
-            .label(tab.label())
-            .hit()
-            .h(21.0)
-            .px(if tok.cardless { 7.0 } else { 6.5 })
-            .radius(if tok.dot_matrix_bars { 6.0 } else { 10.5 })
-            .fill(fill)
-            .hover_fill(tok.chip)
-            .center()
-            .motion(theme::spring_settle())
-            .on_press(move |s: &mut IslandState| s.tab = tab);
-
-        if tok.cardless {
-            btn = btn.child(
-                col()
-                    .items_center()
-                    .gap(1.5)
-                    .child(text(label).font(theme::font_caption()).color(fg))
-                    .child(
-                        el().size(3.5, 3.5)
-                            .radius(1.75)
-                            .fill(if on { tok.accent_primary } else { Color::TRANSPARENT }),
-                    ),
-            );
-        } else {
-            btn = btn.child(text(label).font(theme::font_caption()).color(fg));
+        let mut inner = row().gap(5.0).items_center();
+        if let Some(c) = dot_color {
+            inner = inner.child(el().size(4.5, 4.5).radius(2.25).fill(c));
         }
+        inner = inner.child(
+            text(room.label())
+                .font(theme::font_caption())
+                .color(if on { TEXT_PRIMARY } else { TEXT_MUTED }),
+        );
 
-        strip = strip.child(btn);
+        dock = dock.child(
+            el()
+                .key(format!("room-{}", room.label()))
+                .role("button")
+                .label(format!("Switch to {} room", room.label()))
+                .hit()
+                .h(20.0)
+                .px(10.0)
+                .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
+                .fill(active_fill)
+                .hover_fill(tok.chip)
+                .center()
+                .motion(theme::spring_settle())
+                .on_press(move |s: &mut IslandState| s.open_room(room))
+                .child(inner),
+        );
     }
-    strip
+
+    dock
 }

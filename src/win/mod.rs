@@ -1,6 +1,7 @@
 pub mod camera;
 pub mod capture;
 pub mod clipboard;
+pub mod control;
 pub mod downloads;
 pub mod focus;
 pub mod media;

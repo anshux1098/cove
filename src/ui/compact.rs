@@ -1,21 +1,59 @@
 use rune::{El, el, icon, row, spacer, text};
 
-use crate::state::{AgentActivity, FormFactor, IslandMode, IslandState, VolumeCommand};
+use crate::state::{
+    AgentActivity, DevSection, FormFactor, FullscreenBehavior, IslandMode, IslandState,
+    VolumeCommand,
+};
 use crate::theme::{self, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
 use crate::ui::{hud, mascot};
 
 /// Compact & Peek pill view — priority order:
-/// 1. Active Hardware OSD (`Volume`, `MicMute`, `Power`)
-/// 2. Transient Toast / Active Agent / Live Lyrics / Drop Shelf / Timer / Media / Standby
+/// 0. Fullscreen Micro Telemetry (`CPU · MEM · TIME` when enabled)
+/// 1. Active Hardware OSD (`Volume`, `Brightness`, `MicMute`, `Power`)
+/// 2. Port / Download Banners / Transient Toast / Active Agent / Live Lyrics / Timer / Media / Standby
 pub fn view(s: &IslandState) -> El {
     let is_peek = s.mode == IslandMode::Peek;
     let tok = theme::surface_tokens(s.theme, s.form_factor == FormFactor::DockedNotch);
+
+    if s.fullscreen_active
+        && s.fullscreen_behavior == FullscreenBehavior::MicroTelemetry
+        && s.mode == IslandMode::Compact
+    {
+        return row()
+            .key("compact-micro-telemetry")
+            .role("button")
+            .label("Cove Fullscreen Telemetry")
+            .hit()
+            .w_full()
+            .h_full()
+            .px(10.0)
+            .gap(6.0)
+            .items_center()
+            .on_press(|s: &mut IslandState| s.toggle_expand())
+            .child(
+                text(format!("CPU {}%", s.system.cpu_percent))
+                    .font(theme::font_mono())
+                    .color(tok.accent_primary),
+            )
+            .child(text("·").font(theme::font_caption()).color(TEXT_MUTED))
+            .child(
+                text(format!("MEM {}%", s.system.memory_percent))
+                    .font(theme::font_mono())
+                    .color(TEXT_SECONDARY),
+            )
+            .child(text("·").font(theme::font_caption()).color(TEXT_MUTED))
+            .child(
+                text(s.system.clock.clone())
+                    .font(theme::font_mono())
+                    .color(TEXT_PRIMARY),
+            );
+    }
 
     if let Some(osd) = s.active_osd() {
         return row()
             .key("compact-bar")
             .role("button")
-            .label("Toggle Dynamic Island")
+            .label("Toggle Cove")
             .hit()
             .w_full()
             .h_full()
@@ -46,7 +84,7 @@ pub fn view(s: &IslandState) -> El {
                     .clip_rounded(0.0)
                     .items_center()
                     .on_press(|s: &mut IslandState| {
-                        s.tab = crate::state::WidgetTab::Ports;
+                        s.open_dev_sub(DevSection::Ports);
                         s.mode = IslandMode::Expanded;
                     })
                     .child(text(label).font(theme::font_body()).color(TEXT_PRIMARY).truncate()),
@@ -366,7 +404,7 @@ pub fn view(s: &IslandState) -> El {
     let mut bar = row()
         .key("compact-bar")
         .role("button")
-        .label("Toggle Dynamic Island")
+        .label("Toggle Cove")
         .hit()
         .w_full()
         .h_full()

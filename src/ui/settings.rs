@@ -10,7 +10,7 @@ use crate::agents::hooks::{self, AgentHookStatus};
 use crate::config::AppConfig;
 use crate::license::{LicenseState, LicenseStatus};
 use crate::server::HOOK_ADDR;
-use crate::state::{FormFactor, MonitorPolicy};
+use crate::state::{EdgeAlign, FormFactor, FullscreenBehavior, MonitorPolicy};
 use crate::theme::{self, CARD_BG, CHIP_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, ThemePreset};
 use crate::win::startup;
 
@@ -154,7 +154,7 @@ impl SettingsState {
                 let _ = stream.flush();
             }
         });
-        self.notice = Some("Triggered test approval prompt on Rune Island".into());
+        self.notice = Some("Triggered test approval prompt on Cove".into());
     }
 }
 
@@ -175,7 +175,7 @@ pub fn view(s: &SettingsState, _cx: &mut Cx<SettingsState>) -> El {
                 .pb(12.0)
                 .items_center()
                 .child(el().size(10.0, 10.0).radius(5.0).fill(theme::accent_cyan()))
-                .child(text("Rune Island").font(theme::font_title()).color(TEXT_PRIMARY)),
+                .child(text("Cove").font(theme::font_title()).color(TEXT_PRIMARY)),
         );
 
     for sec in SettingsSection::ALL {
@@ -288,6 +288,17 @@ fn general_section(s: &SettingsState) -> El {
             },
         ))
         .child(setting_row(
+            "set-align",
+            "Top-Edge Alignment",
+            "Anchor Cove on the Left, Center, or Right of the top screen edge",
+            s.cfg.edge_align.label(),
+            s.cfg.edge_align != EdgeAlign::Center,
+            |s| {
+                s.cfg.edge_align = s.cfg.edge_align.next();
+                s.apply_and_save();
+            },
+        ))
+        .child(setting_row(
             "set-monitor",
             "Monitor Placement",
             "Follow cursor across displays or pin to Primary Monitor",
@@ -302,13 +313,26 @@ fn general_section(s: &SettingsState) -> El {
             },
         ))
         .child(setting_row(
-            "set-autohide",
-            "Auto-Hide in Fullscreen",
-            "Automatically hides during fullscreen games and videos (0% idle GPU)",
-            if s.cfg.auto_hide_fullscreen { "Enabled" } else { "Off" },
-            s.cfg.auto_hide_fullscreen,
+            "set-fullscreen-mode",
+            "Fullscreen Mode",
+            "Auto-Hide completely or show an anti-cheat-safe CPU · MEM · Time micro strip",
+            s.cfg.fullscreen_behavior.label(),
+            s.cfg.fullscreen_behavior == FullscreenBehavior::MicroTelemetry,
             |s| {
-                s.cfg.auto_hide_fullscreen = !s.cfg.auto_hide_fullscreen;
+                s.cfg.fullscreen_behavior = s.cfg.fullscreen_behavior.toggled();
+                s.cfg.auto_hide_fullscreen =
+                    s.cfg.fullscreen_behavior == FullscreenBehavior::AutoHide;
+                s.apply_and_save();
+            },
+        ))
+        .child(setting_row(
+            "set-weather",
+            "Whisper Header Weather",
+            "Show subtle local temperature & sky beside the date (keyless wttr.in, every 30m)",
+            if s.cfg.show_weather { "Enabled" } else { "Off" },
+            s.cfg.show_weather,
+            |s| {
+                s.cfg.show_weather = !s.cfg.show_weather;
                 s.apply_and_save();
             },
         ))
@@ -337,7 +361,7 @@ fn general_section(s: &SettingsState) -> El {
         .child(setting_row(
             "set-autostart",
             "Start with Windows",
-            "Launch Rune Island automatically when signing in (HKCU Run)",
+            "Launch Cove automatically when signing in (HKCU Run)",
             if s.autostart { "Enabled" } else { "Off" },
             s.autostart,
             |s| s.toggle_autostart(),
@@ -365,9 +389,20 @@ fn appearance_section(s: &SettingsState) -> El {
         .child(row_top)
         .child(row_bottom)
         .child(setting_row(
+            "set-rim-glow",
+            "Ambient Optical Rim Glow",
+            "Crisp 1.3px fiber-optic bezel filament that shifts hue with agents and music",
+            if s.cfg.ambient_rim_glow { "Vivid" } else { "Subtle" },
+            s.cfg.ambient_rim_glow,
+            |s| {
+                s.cfg.ambient_rim_glow = !s.cfg.ambient_rim_glow;
+                s.apply_and_save();
+            },
+        ))
+        .child(setting_row(
             "set-mascot",
-            "Expressive Rune Mark",
-            "Minimal kinetic eye-lens icon reflecting AI agent activity and playback",
+            "Cove Eyes Mark",
+            "Minimal kinetic twin-eye optical lens reflecting AI agent activity and playback",
             if s.cfg.show_mascot { "Visible" } else { "Dot Only" },
             s.cfg.show_mascot,
             |s| {
@@ -378,7 +413,7 @@ fn appearance_section(s: &SettingsState) -> El {
         .child(setting_row(
             "set-osd",
             "Hardware OSD Replacements",
-            "Morph notch for Volume keys, Mic Mute, and Charger events",
+            "Morph notch for Volume, Brightness, Mic Mute, and Charger events",
             if s.cfg.show_hardware_osd { "Enabled" } else { "Off" },
             s.cfg.show_hardware_osd,
             |s| {
@@ -644,7 +679,7 @@ fn license_section(s: &SettingsState) -> El {
     let status = s.license.status();
     let (headline, sub, accent) = match &status {
         LicenseStatus::Licensed { key_masked } => (
-            "Rune Island Pro — Active".to_owned(),
+            "Cove Pro — Active".to_owned(),
             format!("Lifetime license active ({key_masked}) · All features unlocked"),
             theme::accent_emerald(),
         ),
@@ -704,7 +739,7 @@ fn license_section(s: &SettingsState) -> El {
                     let key = s.license_input.text.clone();
                     match s.license.activate(&key) {
                         Ok(()) => {
-                            s.notice = Some("License activated! Thank you for supporting Rune Island.".into());
+                            s.notice = Some("License activated! Thank you for supporting Cove.".into());
                         }
                         Err(e) => {
                             s.notice = Some(e.into());

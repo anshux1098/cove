@@ -19,7 +19,7 @@ impl TrayContext {
             use windows::core::w;
 
             unsafe {
-                if let Ok(hwnd) = FindWindowW(None, w!("Rune Island Settings"))
+                if let Ok(hwnd) = FindWindowW(None, w!("Cove Settings"))
                     && !hwnd.0.is_null()
                 {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -117,14 +117,14 @@ fn run_tray_loop(ctx: TrayContext) {
                             let autostart = crate::win::startup::is_autostart_enabled();
                             let autohide = AUTO_HIDE_CACHE.with(|v| *v.borrow());
 
-                            add(ID_OPEN_SETTINGS, "Open Settings...", None);
-                            add(ID_TOGGLE_EXPAND, "Expand / Collapse Island", None);
+                            add(ID_OPEN_SETTINGS, "Open Cove Settings...", None);
+                            add(ID_TOGGLE_EXPAND, "Expand / Collapse Cove", None);
                             add(ID_TOGGLE_FORM, "Switch Notch / Pill", None);
                             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
                             add(ID_TOGGLE_AUTOHIDE, "Auto-Hide in Fullscreen", Some(autohide));
                             add(ID_TOGGLE_AUTOSTART, "Start with Windows", Some(autostart));
                             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                            add(ID_QUIT, "Quit Rune Island", None);
+                            add(ID_QUIT, "Quit Cove", None);
 
                             let _ = SetForegroundWindow(hwnd);
                             let _ = TrackPopupMenuEx(
@@ -248,7 +248,7 @@ fn run_tray_loop(ctx: TrayContext) {
             hIcon: hicon,
             ..Default::default()
         };
-        let tip = "Rune Island — AI & Desktop Companion";
+        let tip = "Cove — Ambient Desktop & AI Companion";
         for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
             *dst = src;
         }

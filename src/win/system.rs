@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 
 use rune::OverlayHandle;
 
-use crate::state::{HardwareOsdKind, IslandState, SystemState, VolumeCommand};
+use crate::state::{
+    FullscreenBehavior, HardwareOsdKind, IslandState, PowerProfile, SystemState, VolumeCommand,
+};
 
 const HK_TOGGLE_ISLAND: i32 = 1;
 const HK_TOGGLE_MIC: i32 = 2;
@@ -29,8 +31,11 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
             let _com = ComGuard::init();
 
             let mut last_sys_poll = Instant::now() - Duration::from_secs(10);
+            let mut last_weather_poll = Instant::now() - Duration::from_secs(3600);
             let mut prev_sys: Option<SystemState> = None;
             let mut prev_sent_sys: Option<SystemState> = None;
+            let mut cached_weather: Option<String> = None;
+            let mut prev_cpu_times: Option<(u64, u64, u64)> = None;
             let mut was_fullscreen = false;
 
             loop {
@@ -46,7 +51,12 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                     was_fullscreen = is_fullscreen;
                     let handle_for_vis = overlay.clone();
                     overlay.update(move |s, _| {
-                        if !s.auto_hide_fullscreen {
+                        s.fullscreen_active = is_fullscreen;
+                        if !s.auto_hide_fullscreen
+                            || s.fullscreen_behavior == FullscreenBehavior::MicroTelemetry
+                        {
+                            s.fullscreen_hidden = false;
+                            handle_for_vis.show();
                             return;
                         }
                         s.fullscreen_hidden = is_fullscreen;
@@ -59,12 +69,30 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                 }
 
                 let now = Instant::now();
-                let poll_sys = now.duration_since(last_sys_poll) >= Duration::from_millis(500);
+                if now.duration_since(last_weather_poll) >= Duration::from_secs(1800) {
+                    last_weather_poll = now;
+                    let ov_w = overlay.clone();
+                    std::thread::spawn(move || {
+                        if let Some(w) = crate::win::control::fetch_weather_short() {
+                            ov_w.update(move |s, _| {
+                                if s.show_weather {
+                                    s.system.weather_label = Some(w);
+                                }
+                            });
+                        }
+                    });
+                }
+
+                let poll_sys = now.duration_since(last_sys_poll) >= Duration::from_millis(600);
                 let mut detected_osd: Option<HardwareOsdKind> = None;
                 let sys_snapshot = if poll_sys {
                     last_sys_poll = now;
-                    let next = read_system_state();
+                    let mut next = read_system_state(&mut prev_cpu_times);
                     if let Some(prev) = &prev_sys {
+                        next.brightness_percent = prev.brightness_percent;
+                        next.power_profile = prev.power_profile;
+                        next.night_light = prev.night_light;
+                        next.weather_label = cached_weather.clone();
                         if next.volume_percent != prev.volume_percent || next.muted != prev.muted {
                             detected_osd = Some(HardwareOsdKind::Volume {
                                 percent: next.volume_percent,
@@ -81,6 +109,7 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                             });
                         }
                     }
+                    cached_weather = next.weather_label.clone();
                     prev_sys = Some(next.clone());
                     Some(next)
                 } else {
@@ -88,7 +117,7 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                 };
 
                 let sys_update = sys_snapshot.filter(|next| prev_sent_sys.as_ref() != Some(next));
-                if !was_fullscreen
+                if (!was_fullscreen || sys_update.is_some())
                     && (detected_osd.is_some()
                         || sys_update.is_some()
                         || crate::state::IDLE_NEEDS_TICK.load(std::sync::atomic::Ordering::Relaxed))
@@ -111,7 +140,7 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                                 } else {
                                     format!("Done with {task}?")
                                 },
-                                body: "Open Timer tab for Done or +5m".into(),
+                                body: "Open Control → Focus for Done or +5m".into(),
                                 expires_at: Instant::now() + Duration::from_secs(6),
                             });
                         }
@@ -139,7 +168,11 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                         if let Some(kind) = detected_osd {
                             s.trigger_osd(kind);
                         }
-                        if let Some(sys) = sys_update {
+                        if let Some(mut sys) = sys_update {
+                            sys.brightness_percent = s.system.brightness_percent;
+                            sys.power_profile = s.system.power_profile;
+                            sys.night_light = s.system.night_light;
+                            sys.weather_label = s.system.weather_label.clone();
                             s.system = sys;
                         }
                     });
@@ -326,11 +359,13 @@ impl Drop for ComGuard {
 }
 
 #[cfg(windows)]
-fn read_system_state() -> SystemState {
+fn read_system_state(prev_cpu: &mut Option<(u64, u64, u64)>) -> SystemState {
+    use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     use windows::Win32::System::SystemInformation::{
         GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     };
+    use windows::Win32::System::Threading::GetSystemTimes;
 
     let mut power = SYSTEM_POWER_STATUS::default();
     let (battery_percent, charging) = unsafe {
@@ -358,8 +393,57 @@ fn read_system_state() -> SystemState {
         }
     };
 
+    let ft_u64 = |ft: FILETIME| ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64);
+    let cpu_percent = unsafe {
+        let (mut idle, mut kern, mut user) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default());
+        if GetSystemTimes(Some(&mut idle), Some(&mut kern), Some(&mut user)).is_ok() {
+            let cur = (ft_u64(idle), ft_u64(kern), ft_u64(user));
+            let pct = if let Some(prev) = *prev_cpu {
+                let d_idle = cur.0.saturating_sub(prev.0);
+                let d_total =
+                    cur.1.saturating_sub(prev.1).saturating_add(cur.2.saturating_sub(prev.2));
+                if d_total > 0 {
+                    (((d_total.saturating_sub(d_idle)) * 100) / d_total).min(100) as u8
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            *prev_cpu = Some(cur);
+            pct
+        } else {
+            0
+        }
+    };
+
     let st = unsafe { GetLocalTime() };
     let clock = format!("{:02}:{:02}", st.wHour, st.wMinute);
+    let dow = match st.wDayOfWeek {
+        0 => "SUN",
+        1 => "MON",
+        2 => "TUE",
+        3 => "WED",
+        4 => "THU",
+        5 => "FRI",
+        _ => "SAT",
+    };
+    let mon = match st.wMonth {
+        1 => "JAN",
+        2 => "FEB",
+        3 => "MAR",
+        4 => "APR",
+        5 => "MAY",
+        6 => "JUN",
+        7 => "JUL",
+        8 => "AUG",
+        9 => "SEP",
+        10 => "OCT",
+        11 => "NOV",
+        _ => "DEC",
+    };
+    let date_label = format!("{dow} {:02} {mon}", st.wDay);
 
     let (volume_percent, muted) = read_volume().unwrap_or((65, false));
     let mic_muted = read_mic_mute().unwrap_or(false);
@@ -369,9 +453,15 @@ fn read_system_state() -> SystemState {
         charging,
         volume_percent,
         muted,
+        brightness_percent: 72,
         mic_muted,
+        night_light: false,
+        power_profile: PowerProfile::Balanced,
+        cpu_percent,
         memory_percent,
         clock,
+        date_label,
+        weather_label: None,
     }
 }
 
@@ -423,6 +513,13 @@ fn apply_volume_command(cmd: VolumeCommand) {
                             let _ = ep.SetMute(false, std::ptr::null());
                         }
                     }
+                }
+            }
+            VolumeCommand::SetPercent(pct) => {
+                if let Some(ep) = get_endpoint_volume(eRender) {
+                    let next = (pct.min(100) as f32) / 100.0;
+                    let _ = ep.SetMasterVolumeLevelScalar(next, std::ptr::null());
+                    let _ = ep.SetMute(pct == 0, std::ptr::null());
                 }
             }
             VolumeCommand::ToggleMute => {

@@ -136,6 +136,7 @@ fn handle_connection(mut stream: TcpStream, overlay: OverlayHandle<IslandState>)
             let ov_ref = overlay.clone();
             overlay.update(move |s, _| {
                 s.apply_config(cfg);
+                s.apply_edge_alignment();
                 s.refresh_hook_statuses();
                 match s.monitor_policy {
                     crate::state::MonitorPolicy::FollowActive => {

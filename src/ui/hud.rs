@@ -43,6 +43,39 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                         .color(color),
                 )
         }
+        HardwareOsdKind::Brightness { percent } => {
+            let color = if tok.preset == crate::theme::ThemePreset::PureVoid {
+                Color::WHITE.alpha(0.95)
+            } else {
+                theme::accent_amber()
+            };
+            let track_w = if is_peek { 132.0 } else { 84.0 };
+            let ratio = percent as f32 / 100.0;
+
+            row()
+                .key("hud-brightness")
+                .w_full()
+                .h_full()
+                .px(12.0)
+                .gap(8.0)
+                .items_center()
+                .child(
+                    el()
+                        .size(22.0, 22.0)
+                        .radius(11.0)
+                        .fill(color.alpha(0.16))
+                        .center()
+                        .child(icon(&theme::ICON_SUN, 13.0).color(color)),
+                )
+                .child(text("Brightness").font(theme::font_body()).color(TEXT_PRIMARY))
+                .child(spacer())
+                .child(theme::metric_bar(track_w, 5.0, ratio, color, tok))
+                .child(
+                    text(format!("{percent}%"))
+                        .font(theme::font_mono())
+                        .color(color),
+                )
+        }
         HardwareOsdKind::MicMute { muted } => {
             let (color, label, glyph) = if muted {
                 (theme::accent_rose(), "Mic Muted", &theme::ICON_MIC_OFF)

@@ -4,9 +4,9 @@ use rune::{Color, El, el, row};
 use crate::state::AgentActivity;
 use crate::theme::{self, TEXT_PRIMARY};
 
-/// Minimal expressive Rune Island mark — sleek lens capsule with state-driven kinetic eyes:
-/// - Idle: calm static glow (zero animation ticks when idle)
-/// - Agent Active: tinted lens rim + subtle focus/scan gaze
+/// Minimal expressive Cove mark — sleek optical lens capsule with twin glowing eyes:
+/// - Idle: serene luminous capsule ovals (zero animation ticks when idle)
+/// - Agent Active: tinted optical rim + subtle focus/scan gaze
 /// - WaitingApproval: amber alert glance toward action controls
 #[allow(dead_code)]
 pub fn view(activity: AgentActivity, tick: u64, hovered: bool, size: f32) -> El {
@@ -29,45 +29,45 @@ pub fn view_tinted(
 
     let blinking = activity != AgentActivity::WaitingApproval
         && (activity.is_busy() || media_accent.is_some())
-        && (tick % 18 == 17);
+        && (tick % 20 == 19);
 
     let (gaze_x, gaze_y) = match activity {
         AgentActivity::Reading => (((tick % 4) as f32 - 1.5) * 0.85 * scale, 0.0),
-        AgentActivity::Thinking => (-0.9 * scale, -0.7 * scale),
+        AgentActivity::Thinking => (-0.9 * scale, -0.65 * scale),
         AgentActivity::Editing | AgentActivity::Running => (0.85 * scale, 0.1 * scale),
-        AgentActivity::WaitingApproval => (0.0, 1.0 * scale),
+        AgentActivity::WaitingApproval => (0.0, 0.9 * scale),
         _ if hovered => (0.65 * scale, 0.0),
         _ => (0.0, 0.0),
     };
 
     let (eye_w, eye_h) = if blinking {
-        (3.0 * scale, 1.1 * scale)
+        (3.1 * scale, 1.1 * scale)
     } else if activity == AgentActivity::WaitingApproval {
-        (3.1 * scale, 4.0 * scale)
+        (3.2 * scale, 4.4 * scale)
     } else if activity == AgentActivity::Editing || activity == AgentActivity::Running {
-        (2.8 * scale, 2.5 * scale)
+        (2.8 * scale, 3.0 * scale)
     } else {
-        (2.4 * scale, 3.2 * scale)
+        (2.5 * scale, 4.0 * scale)
     };
 
     let eye_color = if activity == AgentActivity::Idle && media_accent.is_none() {
-        TEXT_PRIMARY.alpha(0.9)
+        TEXT_PRIMARY.alpha(0.94)
     } else {
         color
     };
 
     let rim_alpha = if activity.is_busy() || activity == AgentActivity::WaitingApproval {
-        0.55 + 0.35 * (((tick as f32) * 0.65).sin() * 0.5 + 0.5)
+        0.58 + 0.34 * (((tick as f32) * 0.65).sin() * 0.5 + 0.5)
     } else if media_accent.is_some() {
-        0.65
+        0.62
     } else {
-        0.24
+        0.22
     };
 
     let fill_alpha = if activity == AgentActivity::Idle && media_accent.is_none() {
-        0.08
+        0.07
     } else {
-        0.16
+        0.14
     };
 
     let eye = |id: &'static str| {
@@ -85,9 +85,9 @@ pub fn view_tinted(
         .size(size, 15.0 * scale)
         .radius(7.5 * scale)
         .fill(color.alpha(fill_alpha))
-        .border(1.1 * scale, color.alpha(rim_alpha))
+        .border(1.0 * scale, color.alpha(rim_alpha))
         .center()
-        .gap(3.2 * scale)
+        .gap(3.4 * scale)
         .motion(motion::SNAP)
         .child(eye("robo-eye-l"))
         .child(eye("robo-eye-r"))

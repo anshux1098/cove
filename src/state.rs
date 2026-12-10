@@ -44,6 +44,132 @@ impl FormFactor {
     }
 }
 
+/// Horizontal snap alignment along the top edge of the monitor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EdgeAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+impl EdgeAlign {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "Left",
+            Self::Center => "Center",
+            Self::Right => "Right",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Left => Self::Center,
+            Self::Center => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+
+    pub fn to_rune(self) -> rune::Align {
+        match self {
+            Self::Left => rune::Align::Start,
+            Self::Center => rune::Align::Center,
+            Self::Right => rune::Align::End,
+        }
+    }
+}
+
+/// What Cove does when a fullscreen game or video covers the monitor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FullscreenBehavior {
+    /// Hide completely (0% CPU/GPU, zero visual intrusion).
+    #[default]
+    AutoHide,
+    /// Shrink into an anti-cheat-safe micro telemetry pill (`CPU · MEM · TIME`).
+    MicroTelemetry,
+}
+
+impl FullscreenBehavior {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AutoHide => "Auto-Hide",
+            Self::MicroTelemetry => "CPU · MEM · Time",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::AutoHide => Self::MicroTelemetry,
+            Self::MicroTelemetry => Self::AutoHide,
+        }
+    }
+}
+
+/// Windows Power Plan presets controlled from Cove's Control room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PowerProfile {
+    Saver,
+    #[default]
+    Balanced,
+    Performance,
+}
+
+impl PowerProfile {
+    pub const ALL: [PowerProfile; 3] = [Self::Saver, Self::Balanced, Self::Performance];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Saver => "Saver",
+            Self::Balanced => "Balanced",
+            Self::Performance => "Performance",
+        }
+    }
+}
+
+/// Cove Horizon's 4 calm spatial rooms (`Now · Dev · Drop · Control`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Room {
+    #[default]
+    Now,
+    Dev,
+    Drop,
+    Control,
+}
+
+impl Room {
+    pub const ALL: [Room; 4] = [Self::Now, Self::Dev, Self::Drop, Self::Control];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Now => "Now",
+            Self::Dev => "Dev",
+            Self::Drop => "Drop",
+            Self::Control => "Control",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevSection {
+    #[default]
+    Agents,
+    Ports,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DropSection {
+    #[default]
+    Shelf,
+    Clip,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlSection {
+    #[default]
+    Center,
+    Focus,
+}
+
 /// Multi-monitor placement policy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MonitorPolicy {
@@ -92,6 +218,7 @@ pub enum WidgetTab {
     Timer,
 }
 
+#[allow(dead_code)]
 impl WidgetTab {
     pub const ALL: [WidgetTab; 7] = [
         WidgetTab::Agent,
@@ -176,6 +303,7 @@ impl AgentActivity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HardwareOsdKind {
     Volume { percent: u8, muted: bool },
+    Brightness { percent: u8 },
     MicMute { muted: bool },
     Power { percent: Option<u8>, charging: bool },
 }
@@ -271,16 +399,22 @@ impl MediaState {
     }
 }
 
-/// Snapshot of Windows system metrics (battery, volume, mic, memory, clock).
+/// Snapshot of Windows system metrics (battery, volume, brightness, mic, cpu, memory, clock, weather).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemState {
     pub battery_percent: Option<u8>,
     pub charging: bool,
     pub volume_percent: u8,
     pub muted: bool,
+    pub brightness_percent: u8,
     pub mic_muted: bool,
+    pub night_light: bool,
+    pub power_profile: PowerProfile,
+    pub cpu_percent: u8,
     pub memory_percent: u8,
     pub clock: String,
+    pub date_label: String,
+    pub weather_label: Option<String>,
 }
 
 impl Default for SystemState {
@@ -290,9 +424,15 @@ impl Default for SystemState {
             charging: true,
             volume_percent: 65,
             muted: false,
+            brightness_percent: 72,
             mic_muted: false,
+            night_light: false,
+            power_profile: PowerProfile::Balanced,
+            cpu_percent: 14,
             memory_percent: 42,
-            clock: "01:25".into(),
+            clock: "12:25".into(),
+            date_label: "THU 10 DEC".into(),
+            weather_label: None,
         }
     }
 }
@@ -419,24 +559,33 @@ pub struct PortBanner {
 
 /// Complete runtime state of the Rune Dynamic Island.
 pub struct IslandState {
-    // Persistent configuration & Stage 2 visual craft
+    // Persistent configuration & Cove Horizon visual craft
     pub form_factor: FormFactor,
+    pub edge_align: EdgeAlign,
     pub monitor_policy: MonitorPolicy,
     pub theme: ThemePreset,
+    pub ambient_rim_glow: bool,
     pub auto_hide_fullscreen: bool,
+    pub fullscreen_behavior: FullscreenBehavior,
     pub show_hardware_osd: bool,
     pub show_mascot: bool,
     pub show_lyrics_in_pill: bool,
+    pub show_weather: bool,
     pub sound_cues: bool,
     pub auto_dnd_focus: bool,
     pub persist_config: bool,
 
-    // Island choreography & visibility
+    // Island choreography & 4-room spatial navigation
     pub mode: IslandMode,
     pub hovered: bool,
     pub scrub_hovered: bool,
     pub pinned_open: bool,
     pub fullscreen_hidden: bool,
+    pub fullscreen_active: bool,
+    pub room: Room,
+    pub dev_sub: DevSection,
+    pub drop_sub: DropSection,
+    pub control_sub: ControlSection,
     pub tab: WidgetTab,
     pub tick: u64,
 
@@ -498,6 +647,8 @@ pub enum MediaCommand {
 #[derive(Clone, Copy, Debug)]
 pub enum VolumeCommand {
     Step(i8),
+    SetPercent(u8),
+    #[allow(dead_code)]
     ToggleMute,
     ToggleMicMute,
 }
@@ -519,12 +670,16 @@ impl IslandState {
         });
         Self {
             form_factor: cfg.form_factor,
+            edge_align: cfg.edge_align,
             monitor_policy: cfg.monitor_policy,
             theme: cfg.theme,
+            ambient_rim_glow: cfg.ambient_rim_glow,
             auto_hide_fullscreen: cfg.auto_hide_fullscreen,
+            fullscreen_behavior: cfg.fullscreen_behavior,
             show_hardware_osd: cfg.show_hardware_osd,
             show_mascot: cfg.show_mascot,
             show_lyrics_in_pill: cfg.show_lyrics_in_pill,
+            show_weather: cfg.show_weather,
             sound_cues: cfg.sound_cues,
             auto_dnd_focus: cfg.auto_dnd_focus,
             persist_config,
@@ -533,6 +688,11 @@ impl IslandState {
             scrub_hovered: false,
             pinned_open: false,
             fullscreen_hidden: false,
+            fullscreen_active: false,
+            room: Room::Now,
+            dev_sub: DevSection::Agents,
+            drop_sub: DropSection::Shelf,
+            control_sub: ControlSection::Center,
             tab: WidgetTab::Agent,
             tick: 0,
             osd: None,
@@ -554,7 +714,7 @@ impl IslandState {
             hook_statuses: Vec::new(),
             show_hooks_drawer: false,
             hook_notice: None,
-            agent_name: "Rune Island".into(),
+            agent_name: "Cove".into(),
             activity: AgentActivity::Idle,
             current_detail: "Ready · :47291".into(),
             recent_logs,
@@ -599,12 +759,16 @@ impl IslandState {
     pub fn to_config(&self) -> AppConfig {
         AppConfig {
             form_factor: self.form_factor,
+            edge_align: self.edge_align,
             monitor_policy: self.monitor_policy,
             theme: self.theme,
+            ambient_rim_glow: self.ambient_rim_glow,
             auto_hide_fullscreen: self.auto_hide_fullscreen,
+            fullscreen_behavior: self.fullscreen_behavior,
             show_hardware_osd: self.show_hardware_osd,
             show_mascot: self.show_mascot,
             show_lyrics_in_pill: self.show_lyrics_in_pill,
+            show_weather: self.show_weather,
             sound_cues: self.sound_cues,
             auto_dnd_focus: self.auto_dnd_focus,
         }
@@ -612,14 +776,104 @@ impl IslandState {
 
     pub fn apply_config(&mut self, cfg: AppConfig) {
         self.form_factor = cfg.form_factor;
+        self.edge_align = cfg.edge_align;
         self.monitor_policy = cfg.monitor_policy;
         self.theme = cfg.theme;
+        self.ambient_rim_glow = cfg.ambient_rim_glow;
         self.auto_hide_fullscreen = cfg.auto_hide_fullscreen;
+        self.fullscreen_behavior = cfg.fullscreen_behavior;
         self.show_hardware_osd = cfg.show_hardware_osd;
         self.show_mascot = cfg.show_mascot;
         self.show_lyrics_in_pill = cfg.show_lyrics_in_pill;
+        self.show_weather = cfg.show_weather;
         self.sound_cues = cfg.sound_cues;
         self.auto_dnd_focus = cfg.auto_dnd_focus;
+        self.apply_edge_alignment();
+    }
+
+    pub fn open_room(&mut self, room: Room) {
+        self.room = room;
+        self.tab = match room {
+            Room::Now => WidgetTab::Media,
+            Room::Dev => match self.dev_sub {
+                DevSection::Agents => WidgetTab::Agent,
+                DevSection::Ports => WidgetTab::Ports,
+            },
+            Room::Drop => match self.drop_sub {
+                DropSection::Shelf => WidgetTab::Shelf,
+                DropSection::Clip => WidgetTab::Clip,
+            },
+            Room::Control => match self.control_sub {
+                ControlSection::Center => WidgetTab::System,
+                ControlSection::Focus => WidgetTab::Timer,
+            },
+        };
+    }
+
+    pub fn open_dev_sub(&mut self, sub: DevSection) {
+        self.room = Room::Dev;
+        self.dev_sub = sub;
+        self.tab = match sub {
+            DevSection::Agents => WidgetTab::Agent,
+            DevSection::Ports => WidgetTab::Ports,
+        };
+    }
+
+    pub fn open_drop_sub(&mut self, sub: DropSection) {
+        self.room = Room::Drop;
+        self.drop_sub = sub;
+        self.tab = match sub {
+            DropSection::Shelf => WidgetTab::Shelf,
+            DropSection::Clip => WidgetTab::Clip,
+        };
+    }
+
+    pub fn open_control_sub(&mut self, sub: ControlSection) {
+        self.room = Room::Control;
+        self.control_sub = sub;
+        self.tab = match sub {
+            ControlSection::Center => WidgetTab::System,
+            ControlSection::Focus => WidgetTab::Timer,
+        };
+    }
+
+    pub fn cycle_edge_align(&mut self) {
+        self.edge_align = self.edge_align.next();
+        self.apply_edge_alignment();
+        self.save_config();
+    }
+
+    pub fn apply_edge_alignment(&self) {
+        if let Some(overlay) = &self.overlay {
+            overlay.set_placement(Some(rune::OverlayPlacement::Edge {
+                edge: rune::ScreenEdge::Top,
+                margin: 0.0,
+                align: self.edge_align.to_rune(),
+                inset: 0.0,
+            }));
+        }
+    }
+
+    pub fn set_brightness(&mut self, percent: u8) {
+        let clamped = percent.min(100);
+        self.system.brightness_percent = clamped;
+        self.trigger_osd(HardwareOsdKind::Brightness { percent: clamped });
+        crate::win::control::set_brightness_async(clamped);
+    }
+
+    pub fn set_power_profile(&mut self, profile: PowerProfile) {
+        self.system.power_profile = profile;
+        crate::win::control::set_power_profile_async(profile);
+        self.toast = Some(Toast {
+            title: format!("Power: {}", profile.label()),
+            body: "Windows power scheme updated".into(),
+            expires_at: Instant::now() + Duration::from_secs(2),
+        });
+    }
+
+    pub fn toggle_night_light(&mut self) {
+        self.system.night_light = !self.system.night_light;
+        crate::win::control::open_night_light_settings();
     }
 
     pub fn save_config(&self) {
@@ -843,7 +1097,7 @@ impl IslandState {
     pub fn on_file_drag_hover(&mut self, inside: bool) {
         self.drag_hovering = inside;
         if inside {
-            self.tab = WidgetTab::Shelf;
+            self.open_drop_sub(DropSection::Shelf);
             self.mode = IslandMode::Expanded;
         }
     }
@@ -871,7 +1125,7 @@ impl IslandState {
             }
         }
         self.shelf_items.truncate(8);
-        self.tab = WidgetTab::Shelf;
+        self.open_drop_sub(DropSection::Shelf);
         self.mode = IslandMode::Expanded;
     }
 
@@ -1266,6 +1520,15 @@ impl IslandState {
                 if next > 0 {
                     self.system.muted = false;
                 }
+                self.trigger_osd(HardwareOsdKind::Volume {
+                    percent: self.system.volume_percent,
+                    muted: self.system.muted,
+                });
+            }
+            VolumeCommand::SetPercent(pct) => {
+                let next = pct.min(100);
+                self.system.volume_percent = next;
+                self.system.muted = next == 0;
                 self.trigger_osd(HardwareOsdKind::Volume {
                     percent: self.system.volume_percent,
                     muted: self.system.muted,
