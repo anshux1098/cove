@@ -119,18 +119,18 @@ fn app_spec() -> AppSpec<IslandState> {
                     AgentActivity::Reading,
                 );
                 s.push_session_event(
-                    "claude:rune".into(),
+                    "claude:cove".into(),
                     "Claude Code".into(),
-                    "rune-island".into(),
+                    "cove".into(),
                     None,
                     "Edit".into(),
                     "src/agents/hooks.rs (+92 -4)".into(),
                     AgentActivity::Editing,
                 );
                 s.push_session_event(
-                    "claude:rune".into(),
+                    "claude:cove".into(),
                     "Claude Code".into(),
-                    "rune-island".into(),
+                    "cove".into(),
                     None,
                     "Bash".into(),
                     "cargo test --workspace".into(),
@@ -176,9 +176,9 @@ fn app_spec() -> AppSpec<IslandState> {
                     status: media::lyrics::LyricsStatus::Ready,
                 };
                 s.push_session_event(
-                    "claude:rune".into(),
+                    "claude:cove".into(),
                     "Claude Code".into(),
-                    "rune-island".into(),
+                    "cove".into(),
                     None,
                     "Edit".into(),
                     "src/ui/mod.rs".into(),
@@ -200,27 +200,27 @@ fn app_spec() -> AppSpec<IslandState> {
                     AgentActivity::Running,
                 );
                 s.push_session_event(
-                    "claude:rune".into(),
+                    "claude:cove".into(),
                     "Claude Code".into(),
-                    "rune-island".into(),
+                    "cove".into(),
                     None,
                     "Read".into(),
                     "src/state.rs".into(),
                     AgentActivity::Reading,
                 );
                 s.push_session_event(
-                    "claude:rune".into(),
+                    "claude:cove".into(),
                     "Claude Code".into(),
-                    "rune-island".into(),
+                    "cove".into(),
                     None,
                     "Bash".into(),
                     "cargo test --quiet".into(),
                     AgentActivity::Running,
                 );
                 s.push_session_event(
-                    "claude:rune".into(),
+                    "claude:cove".into(),
                     "Claude Code".into(),
-                    "rune-island".into(),
+                    "cove".into(),
                     None,
                     "Edit".into(),
                     "src/ui/agent.rs (+42 -8)".into(),
@@ -284,7 +284,7 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.ambient_rim_glow = true;
                 s.mode = IslandMode::Expanded;
                 s.open_room(Room::Now);
-                s.system.date_label = "THU 10 DEC".into();
+                s.system.date_label = "SAT 19 DEC".into();
                 s.system.weather_label = Some("24° Clear".into());
                 s.media.available = true;
                 s.media.playing = true;
@@ -323,7 +323,7 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.ambient_rim_glow = true;
                 s.mode = IslandMode::Expanded;
                 s.open_dev_sub(DevSection::Agents);
-                s.system.date_label = "THU 10 DEC".into();
+                s.system.date_label = "SAT 19 DEC".into();
                 s.system.weather_label = Some("24° Clear".into());
                 s.push_session_event(
                     "opencode:api".into(),
@@ -350,7 +350,7 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.ambient_rim_glow = true;
                 s.mode = IslandMode::Expanded;
                 s.open_drop_sub(DropSection::Shelf);
-                s.system.date_label = "THU 10 DEC".into();
+                s.system.date_label = "SAT 19 DEC".into();
                 s.add_dropped_files(&[
                     PathBuf::from("C:/Projects/cove-horizon-spec.pdf"),
                     PathBuf::from("C:/Projects/mockup-v2.png"),
@@ -362,7 +362,7 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.ambient_rim_glow = true;
                 s.mode = IslandMode::Expanded;
                 s.open_control_sub(ControlSection::Center);
-                s.system.date_label = "THU 10 DEC".into();
+                s.system.date_label = "SAT 19 DEC".into();
                 s.system.weather_label = Some("24° Clear".into());
                 s.system.brightness_percent = 82;
                 s.system.volume_percent = 68;
@@ -381,7 +381,7 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.ambient_rim_glow = true;
                 s.mode = IslandMode::Expanded;
                 s.open_control_sub(ControlSection::Audio);
-                s.system.date_label = "THU 10 DEC".into();
+                s.system.date_label = "SAT 19 DEC".into();
                 s.system.weather_label = Some("24° Clear".into());
                 s.audio_outputs = vec![
                     AudioOutputDevice {
@@ -468,12 +468,19 @@ fn settings_app_spec_with(init: fn() -> SettingsState) -> AppSpec<SettingsState>
             }),
             ("agents", |s| {
                 s.section = SettingsSection::Agents;
+                s.server_online = Some(true);
                 s.hooks = vec![
                     agents::hooks::AgentHookStatus { kind: agents::AgentKind::Claude, detected: true, installed: true },
                     agents::hooks::AgentHookStatus { kind: agents::AgentKind::OpenCode, detected: true, installed: true },
                     agents::hooks::AgentHookStatus { kind: agents::AgentKind::Codex, detected: true, installed: false },
                     agents::hooks::AgentHookStatus { kind: agents::AgentKind::Antigravity, detected: true, installed: true },
                 ];
+            }),
+            ("media", |s| {
+                s.section = SettingsSection::Media;
+            }),
+            ("hotkeys", |s| {
+                s.section = SettingsSection::Hotkeys;
             }),
             ("license", |s| {
                 s.section = SettingsSection::License;
@@ -905,13 +912,101 @@ mod tests {
             license::LicenseStatus::TrialExpired
         );
         assert!(lic.activate("invalid").is_err());
+        assert!(!license::is_valid_key_format("COVE-1-2-123456789012"));
+        assert!(license::is_valid_key_format("COVE-A1B2-C3D4-E5F6"));
+        assert!(license::is_valid_key_format("cove-a1b2-c3d4-e5f6"));
         assert!(license::is_valid_key_format("RUNE-A1B2-C3D4-E5F6"));
         assert!(license::is_valid_key_format("550e8400-e29b-41d4-a716-446655440000"));
-        lic.license_key = Some("RUNE-A1B2-C3D4-E5F6".into());
+        assert_eq!(license::mask_key("COVE-A1B2-C3D4-E5F6"), "COVE-••••-E5F6");
+        assert_eq!(license::mask_key("RUNE-A1B2-C3D4-E5F6"), "RUNE-••••-E5F6");
+
+        let tmp = std::env::temp_dir().join("cove_test_license_fallback");
+        let _ = std::fs::remove_dir_all(&tmp);
+        let primary = tmp.join("Cove").join("license.json");
+        let legacy = tmp.join("RuneIsland").join("license.json");
+        let legacy_state = license::LicenseState {
+            trial_started_unix: 1_234_567,
+            license_key: Some("RUNE-1111-2222-3333".into()),
+        };
+        legacy_state.save_to(&legacy);
+
+        let migrated = license::LicenseState::load_with_fallback(&primary, &legacy);
+        assert_eq!(migrated, legacy_state);
+        assert!(primary.exists(), "legacy license should migrate into Cove path");
+
+        let mut fresh = license::LicenseState {
+            trial_started_unix: 1_000_000,
+            license_key: None,
+        };
+        fresh.activate_to("cove-abcd-1234-ef56", &primary).unwrap();
+        assert_eq!(fresh.license_key.as_deref(), Some("COVE-ABCD-1234-EF56"));
         assert!(matches!(
-            lic.status_at(1_000_000 + 99 * 86_400),
+            fresh.status_at(1_000_000 + 99 * 86_400),
             license::LicenseStatus::Licensed { .. }
         ));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diagnostics_summary_contains_non_pii_runtime_fields() {
+        let cfg = AppConfig {
+            theme: ThemePreset::LiquidGlass,
+            form_factor: FormFactor::FloatingPill,
+            edge_align: EdgeAlign::Right,
+            ..AppConfig::default()
+        };
+        let lic = license::LicenseState {
+            trial_started_unix: 1_000_000,
+            license_key: Some("COVE-SECRET-KEY1-9999".into()),
+        };
+        let hooks = vec![
+            agents::hooks::AgentHookStatus {
+                kind: agents::AgentKind::Claude,
+                detected: true,
+                installed: true,
+            },
+            agents::hooks::AgentHookStatus {
+                kind: agents::AgentKind::Codex,
+                detected: true,
+                installed: false,
+            },
+        ];
+        let out = ui::settings::format_diagnostics(&cfg, &lic, &hooks, Some(true));
+        assert!(out.contains(&format!("Cove v{}", env!("CARGO_PKG_VERSION"))));
+        assert!(out.contains("Theme: Liquid Glass"));
+        assert!(out.contains("Form Factor: Pill"));
+        assert!(out.contains("Edge Alignment: Right"));
+        assert!(out.contains("Hooks: 1 installed / 2 detected"));
+        assert!(out.contains("Hook Server (127.0.0.1:47291): online"));
+        assert!(out.contains("License: licensed"));
+        assert!(!out.contains("SECRET"), "diagnostics must never leak license key");
+    }
+
+    #[test]
+    fn settings_reset_defaults_requires_two_clicks_and_navigates_all_sections() {
+        let mut s = SettingsState::default();
+        s.cfg.theme = ThemePreset::DotMatrix;
+        s.cfg.show_weather = false;
+        assert!(!s.confirm_reset);
+
+        s.press_reset_defaults(false);
+        assert!(s.confirm_reset);
+        assert_eq!(s.cfg.theme, ThemePreset::DotMatrix);
+
+        // Switching sections disarms the pending reset confirmation safely.
+        s.switch_section(SettingsSection::Media);
+        assert!(!s.confirm_reset);
+        assert_eq!(s.section, SettingsSection::Media);
+
+        s.switch_section(SettingsSection::Hotkeys);
+        assert_eq!(s.section, SettingsSection::Hotkeys);
+
+        s.switch_section(SettingsSection::License);
+        s.press_reset_defaults(false);
+        assert!(s.confirm_reset);
+        s.press_reset_defaults(false);
+        assert!(!s.confirm_reset);
+        assert_eq!(s.cfg, AppConfig::default());
     }
 
     #[test]

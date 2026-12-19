@@ -250,6 +250,7 @@ pub enum ShelfDragMode {
 }
 
 impl ShelfDragMode {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         match self {
             Self::Copy => "Copy",
@@ -533,7 +534,7 @@ impl Default for SystemState {
             cpu_percent: 14,
             memory_percent: 42,
             clock: "12:25".into(),
-            date_label: "THU 10 DEC".into(),
+            date_label: "TODAY".into(),
             weather_label: None,
         }
     }
@@ -659,7 +660,7 @@ pub struct PortBanner {
     pub expires_at: Instant,
 }
 
-/// Complete runtime state of the Rune Dynamic Island.
+/// Complete runtime state of Cove.
 pub struct IslandState {
     // Persistent configuration & Cove Horizon visual craft
     pub form_factor: FormFactor,
@@ -1146,7 +1147,7 @@ impl IslandState {
         self.save_config();
     }
 
-    /// Cycles visual surface theme (`OLED` -> `Glass` -> `Midnight`).
+    /// Cycles visual surface theme (`Void` -> `Studio` -> `Matrix` -> `Glass`).
     pub fn cycle_theme(&mut self) {
         self.theme = self.theme.next();
         self.save_config();

@@ -68,7 +68,7 @@ pub fn view(s: &IslandState) -> El {
             .h_full()
             .px(10.0)
             .gap(6.0)
-            .items_center()
+            .center()
             .on_press(|s: &mut IslandState| s.toggle_expand())
             .child(
                 text(format!("CPU {}%", s.system.cpu_percent))
@@ -425,20 +425,19 @@ pub fn view(s: &IslandState) -> El {
                     .color(tok.accent_primary),
             )
     } else {
-        let bat = s
-            .system
-            .battery_percent
-            .map(|b| format!("{b}%"))
-            .unwrap_or_default();
-        row()
-            .gap(6.0)
-            .items_center()
-            .child(text(bat).font(theme::font_caption()).color(TEXT_MUTED))
-            .child(
-                text(s.system.clock.clone())
-                    .font(theme::font_mono())
-                    .color(TEXT_SECONDARY),
-            )
+        let mut r = row().gap(6.0).items_center();
+        if let Some(b) = s.system.battery_percent {
+            r = r.child(
+                text(format!("{b}%"))
+                    .font(theme::font_caption())
+                    .color(TEXT_MUTED),
+            );
+        }
+        r.child(
+            text(s.system.clock.clone())
+                .font(theme::font_mono())
+                .color(TEXT_SECONDARY),
+        )
     };
 
     let mut bar = row()

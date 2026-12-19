@@ -44,12 +44,15 @@ pub fn detect_lan_ipv4() -> Ipv4Addr {
 }
 
 pub fn generate_token() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(1);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(1);
     let pid = std::process::id() as u128;
-    let mixed = nanos ^ (pid.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
+    let mixed = nanos ^ (pid.wrapping_mul(0x9E37_79B9_7F4A_7C15)) ^ (seq.wrapping_mul(0xBF58_476D_1CE4_E5B9));
     format!("{:016x}", (mixed as u64) ^ ((mixed >> 64) as u64))
 }
 
@@ -119,7 +122,7 @@ pub fn start_session(
 
     let stop_bg = stop.clone();
     std::thread::Builder::new()
-        .name("rune-island-qr-drop".into())
+        .name("cove-qr-drop".into())
         .spawn(move || {
             run_qr_server(
                 listener,
@@ -187,18 +190,26 @@ fn handle_client(
 ) -> bool {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
-    let mut head_buf = [0u8; 8192];
-    let n = match stream.read(&mut head_buf) {
-        Ok(n) if n > 0 => n,
-        _ => return false,
+    let mut head_buf = vec![0u8; 8192];
+    let mut filled = 0usize;
+    let header_end = loop {
+        if filled >= head_buf.len() {
+            write_http(&mut stream, 400, "text/plain", b"Headers too large", None);
+            return false;
+        }
+        match stream.read(&mut head_buf[filled..]) {
+            Ok(0) | Err(_) => return false,
+            Ok(n) => {
+                filled += n;
+                if let Some(pos) = head_buf[..filled].windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos;
+                }
+            }
+        }
     };
-
-    let head_slice = &head_buf[..n];
-    let Some(header_end) = head_slice.windows(4).position(|w| w == b"\r\n\r\n") else {
-        write_http(&mut stream, 400, "text/plain", b"Bad Request", None);
-        return false;
-    };
+    let head_slice = &head_buf[..filled];
     let header_str = String::from_utf8_lossy(&head_slice[..header_end]);
     let mut lines = header_str.lines();
     let req_line = lines.next().unwrap_or("");
@@ -263,6 +274,10 @@ fn handle_client(
                 Ok(read_n) => body.extend_from_slice(&chunk[..read_n]),
             }
         }
+        if body.len() < content_len {
+            write_http(&mut stream, 400, "text/plain", b"Incomplete upload", None);
+            return false;
+        }
         body.truncate(content_len);
 
         if sub == "/note" {
@@ -315,10 +330,7 @@ fn handle_client(
 }
 
 fn qr_inbox_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("RuneIsland").join("qr_inbox")
+    crate::config::data_dir().join("qr_inbox")
 }
 
 fn sanitize_filename(name: &str) -> String {
@@ -327,7 +339,7 @@ fn sanitize_filename(name: &str) -> String {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' '))
         .collect();
-    let trimmed = cleaned.trim();
+    let trimmed = cleaned.trim().trim_start_matches('.');
     if trimmed.is_empty() {
         "phone_upload.bin".into()
     } else {
@@ -391,7 +403,7 @@ fn build_portal_html(prefix: &str, files: &[PathBuf], text: Option<&str>) -> Str
     }
 
     format!(
-        r#"<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rune Island QR Drop</title>
+        r#"<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cove QR Drop</title>
 <style>
 body{{margin:0;padding:20px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#08090d;color:#f4f6fb;}}
 .card{{max-width:440px;margin:0 auto;background:#12141b;border:1px solid #262a36;border-radius:18px;padding:18px;}}
@@ -400,7 +412,7 @@ h2{{margin:0 0 8px;font-size:18px;}} .muted{{color:#8e96a8;font-size:13px;}}
 input,textarea{{width:100%;box-sizing:border-box;background:#0b0c10;color:#fff;border:1px solid #2b3040;border-radius:10px;padding:10px;margin:8px 0;font-size:14px;}}
 .note{{background:#0b0c10;padding:12px;border-radius:10px;overflow:auto;font-size:13px;}}
 #st{{margin-top:8px;font-size:13px;color:#38bdf8;}}
-</style></head><body><div class='card'><h2>Rune Island · LAN Drop</h2>{files_html}
+</style></head><body><div class='card'><h2>Cove · LAN Drop</h2>{files_html}
 <hr style='border:0;border-top:1px solid #222633;margin:16px 0'>
 <input type='file' id='f'><button class='btn' style='background:#38bdf8' onclick='sendFile()'>Send File to PC</button>
 <textarea id='n' rows='2' placeholder='Quick text / link to PC clipboard...'></textarea>
@@ -418,6 +430,8 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn write_http(
@@ -444,4 +458,26 @@ fn write_http(
     let _ = stream.write_all(hdr.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{html_escape, percent_decode, sanitize_filename};
+
+    #[test]
+    fn sanitizes_traversal_and_dot_filenames() {
+        assert_eq!(sanitize_filename("../../evil.png"), "evil.png");
+        assert_eq!(sanitize_filename(".."), "phone_upload.bin");
+        assert_eq!(sanitize_filename(".hidden.jpg"), "hidden.jpg");
+        assert_eq!(sanitize_filename("my photo (1).jpg"), "my photo 1.jpg");
+    }
+
+    #[test]
+    fn decodes_percent_and_escapes_html() {
+        assert_eq!(percent_decode("hello%20world+1.png"), "hello world 1.png");
+        assert_eq!(
+            html_escape(r#"<script>"x"&'y'</script>"#),
+            "&lt;script&gt;&quot;x&quot;&amp;&#39;y&#39;&lt;/script&gt;"
+        );
+    }
 }

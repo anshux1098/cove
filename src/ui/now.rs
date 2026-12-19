@@ -24,7 +24,7 @@ pub fn view(s: &IslandState) -> El {
         .gap(12.0)
         .items_center()
         .child(el().w(256.0).h_full().child(left_zone))
-        .child(el().w(1.0).h(124.0).fill(tok.divider.alpha(0.75)))
+        .child(el().w(1.0).h(124.0).fill(theme::scale_alpha(tok.divider, 0.90)))
         .child(el().grow(1.0).h_full().child(right_zone))
 }
 
@@ -89,41 +89,41 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
     }
 
     let art_radius = if tok.dot_matrix_bars { 8.0 } else { 12.0 };
-    let art_box = if let Some(img) = s.media.artwork.as_ref().filter(|i| i.size().is_some()) {
-        el().size(56.0, 56.0)
+    let artwork = if let Some(img) = s.media.artwork.as_ref().filter(|i| i.size().is_some()) {
+        let art_box = el().size(56.0, 56.0)
             .radius(art_radius)
             .clip_rounded(art_radius)
             .border(1.0, accent.alpha(0.42))
-            .pixels_fit(img.pixels(), SurfaceFit::Fill)
+            .pixels_fit(img.pixels(), SurfaceFit::Fill);
+
+        // Subtle overlapping source badge only when real artwork exists (avoids double music note).
+        let badge_bg = if tok.fill.a >= 0.95 {
+            tok.fill
+        } else {
+            theme::NOTCH_BG
+        };
+        row()
+            .w(58.0)
+            .h(56.0)
+            .items_end()
+            .child(art_box)
+            .child(
+                el().size(18.0, 18.0)
+                    .radius(6.0)
+                    .fill(accent.alpha(0.92))
+                    .border(1.5, badge_bg)
+                    .center()
+                    .offset(-16.0, 0.0)
+                    .child(icon(&theme::ICON_MUSIC, 9.5).color(theme::on_fill_ink(accent))),
+            )
     } else {
         el().size(56.0, 56.0)
             .radius(art_radius)
             .fill(accent.alpha(0.16))
             .border(1.0, accent.alpha(0.32))
             .center()
-            .child(icon(&theme::ICON_MUSIC, 20.0).color(accent))
+            .child(icon(&theme::ICON_MUSIC, 22.0).color(accent))
     };
-
-    // Subtle overlapping source badge in the bottom-right corner of album art (PixelPerch-inspired polish).
-    let badge_bg = if tok.fill.a >= 0.95 {
-        tok.fill
-    } else {
-        theme::NOTCH_BG
-    };
-    let artwork = row()
-        .w(58.0)
-        .h(58.0)
-        .items_end()
-        .child(art_box)
-        .child(
-            el().size(18.0, 18.0)
-                .radius(6.0)
-                .fill(accent.alpha(0.92))
-                .border(1.6, badge_bg)
-                .center()
-                .offset(-16.0, 1.0)
-                .child(icon(&theme::ICON_MUSIC, 9.5).color(Color::BLACK)),
-        );
 
     let (lyric_cur, lyric_next) = s
         .lyrics
@@ -140,6 +140,7 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
 
     let mut meta = col()
         .grow(1.0)
+        .clip_rounded(0.0)
         .gap(1.5)
         .child(
             text(s.media.title.clone())
@@ -302,13 +303,31 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_lyrics_in_pill())
                 .child(
-                    text(if s.show_lyrics_in_pill { "Lyrics" } else { "Muted" })
-                        .font(theme::font_caption())
-                        .color(if s.show_lyrics_in_pill {
-                            accent
-                        } else {
-                            TEXT_MUTED
-                        }),
+                    row()
+                        .gap(4.5)
+                        .items_center()
+                        .child(
+                            el().size(4.5, 4.5)
+                                .radius(2.25)
+                                .fill(if s.show_lyrics_in_pill {
+                                    accent
+                                } else {
+                                    TEXT_MUTED.alpha(0.6)
+                                }),
+                        )
+                        .child(
+                            text(if s.show_lyrics_in_pill {
+                                "Lyrics"
+                            } else {
+                                "Lyrics off"
+                            })
+                            .font(theme::font_caption())
+                            .color(if s.show_lyrics_in_pill {
+                                accent
+                            } else {
+                                TEXT_MUTED
+                            }),
+                        ),
                 ),
         );
 
@@ -316,7 +335,8 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         .key("now-media-active")
         .w_full()
         .h_full()
-        .gap(9.0)
+        .py(4.0)
+        .gap(8.0)
         .child(hero)
         .child(spacer())
         .child(timeline)
@@ -434,7 +454,9 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             .label("Open Dev room for active agent")
             .hit()
             .w_full()
-            .padding(9.0)
+            .grow(1.0)
+            .px(10.0)
+            .py(9.0)
             .gap(5.0)
             .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
             .fill(if tok.cardless {
@@ -473,7 +495,7 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             );
 
         if has_pid {
-            card = card.child(
+            card = card.child(spacer()).child(
                 row()
                     .w_full()
                     .items_center()
@@ -483,9 +505,9 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                             .role("button")
                             .label("Focus agent window")
                             .hit()
-                            .h(18.0)
-                            .px(7.0)
-                            .radius(9.0)
+                            .h(20.0)
+                            .px(8.0)
+                            .radius(10.0)
                             .fill(dot.alpha(0.16))
                             .hover_fill(dot.alpha(0.28))
                             .center()
@@ -506,7 +528,9 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             .label("Open Dev Ports")
             .hit()
             .w_full()
-            .padding(9.0)
+            .grow(1.0)
+            .px(10.0)
+            .py(9.0)
             .gap(5.0)
             .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
             .fill(if tok.cardless {
@@ -532,6 +556,7 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                         ),
                     ),
             )
+            .child(spacer())
             .child(
                 row()
                     .w_full()
@@ -547,9 +572,9 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                             .role("button")
                             .label("Open localhost server")
                             .hit()
-                            .h(18.0)
-                            .px(7.0)
-                            .radius(9.0)
+                            .h(20.0)
+                            .px(8.0)
+                            .radius(10.0)
                             .fill(theme::accent_emerald().alpha(0.18))
                             .hover_fill(theme::accent_emerald().alpha(0.30))
                             .center()
@@ -568,7 +593,9 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             .label("Open Dev room")
             .hit()
             .w_full()
-            .padding(9.0)
+            .grow(1.0)
+            .px(10.0)
+            .py(10.0)
             .gap(4.0)
             .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
             .fill(if tok.cardless {
@@ -592,9 +619,16 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                     ),
             )
             .child(
+                text("No active agents or servers")
+                    .font(theme::font_caption())
+                    .color(TEXT_MUTED)
+                    .truncate(),
+            )
+            .child(spacer())
+            .child(
                 text("Agents & Dev Ports ↗")
                     .font(theme::font_caption())
-                    .color(TEXT_MUTED),
+                    .color(tok.accent_primary.alpha(0.88)),
             )
     };
 
@@ -616,7 +650,7 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
     let focus_pill = row()
         .key("now-focus-pill")
         .w_full()
-        .h(40.0)
+        .h(46.0)
         .px(10.0)
         .gap(8.0)
         .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
@@ -625,6 +659,7 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         } else {
             tok.card
         })
+        .hover_fill(tok.card_hover)
         .border(
             1.0,
             if s.timer.running {
@@ -649,6 +684,7 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 .child(
                     col()
                         .grow(1.0)
+                        .clip_rounded(0.0)
                         .gap(1.0)
                         .child(
                             text(s.timer.formatted())
@@ -668,8 +704,8 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 .role("button")
                 .label("Start or pause focus timer")
                 .hit()
-                .size(24.0, 24.0)
-                .radius(12.0)
+                .size(26.0, 26.0)
+                .radius(13.0)
                 .fill(focus_color.alpha(0.18))
                 .hover_fill(focus_color.alpha(0.30))
                 .center()
@@ -681,7 +717,7 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                         } else {
                             &theme::ICON_PLAY
                         },
-                        11.0,
+                        11.5,
                     )
                     .color(focus_color),
                 ),
@@ -690,9 +726,9 @@ fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
     col()
         .w_full()
         .h_full()
+        .py(4.0)
         .gap(8.0)
         .child(top_card)
-        .child(spacer())
         .child(focus_pill)
 }
 

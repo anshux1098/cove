@@ -15,26 +15,68 @@ pub fn view(s: &IslandState) -> El {
             .w_full()
             .h_full()
             .center()
-            .gap(14.0)
+            .gap(12.0)
             .child(
                 col()
                     .items_center()
                     .gap(4.0)
                     .child(
-                        text("Listening on :47291")
+                        text("No AI agents connected")
                             .font(theme::font_title())
                             .color(TEXT_PRIMARY),
                     )
                     .child(
-                        text("Start Claude Code, OpenCode, Codex, or Antigravity")
+                        text("Pick an agent below to track live edits & approve commands")
                             .font(theme::font_caption())
                             .color(TEXT_MUTED),
                     ),
             )
-            .child(hooks_row(s, &tok, true));
+            .child(hooks_row(s, &tok, true))
+            .child(
+                text(
+                    s.hook_notice
+                        .clone()
+                        .unwrap_or_else(|| "Local only · listens on 127.0.0.1:47291".into()),
+                )
+                .font(theme::font_caption())
+                .color(TEXT_MUTED)
+                .truncate(),
+            );
     }
 
-    let active = s.active_session().expect("sessions non-empty");
+    let Some(active) = s.active_session() else {
+        return col()
+            .w_full()
+            .h_full()
+            .center()
+            .gap(12.0)
+            .child(
+                col()
+                    .items_center()
+                    .gap(4.0)
+                    .child(
+                        text("No AI agents connected")
+                            .font(theme::font_title())
+                            .color(TEXT_PRIMARY),
+                    )
+                    .child(
+                        text("Pick an agent below to track live edits & approve commands")
+                            .font(theme::font_caption())
+                            .color(TEXT_MUTED),
+                    ),
+            )
+            .child(hooks_row(s, &tok, true))
+            .child(
+                text(
+                    s.hook_notice
+                        .clone()
+                        .unwrap_or_else(|| "Local only · listens on 127.0.0.1:47291".into()),
+                )
+                .font(theme::font_caption())
+                .color(TEXT_MUTED)
+                .truncate(),
+            );
+    };
     let act_color = if tok.dot_matrix_bars && active.activity.is_busy() {
         tok.accent_primary
     } else {
@@ -51,17 +93,17 @@ pub fn view(s: &IslandState) -> El {
             el()
                 .key(format!("sess-{idx}"))
                 .role("button")
-                .label(label.clone())
+                .label(format!("{label} ({})", sess.activity.label()))
                 .hit()
                 .h(22.0)
                 .px(8.0)
                 .radius(if tok.dot_matrix_bars { 6.0 } else { 11.0 })
                 .fill(if selected { dot.alpha(0.18) } else { tok.chip })
-                .hover_fill(tok.chip_hover)
+                .hover_fill(if selected { dot.alpha(0.26) } else { tok.chip_hover })
                 .border(
                     1.0,
                     if selected {
-                        dot.alpha(0.55)
+                        dot.alpha(0.65)
                     } else {
                         tok.card_border
                     },
@@ -80,6 +122,17 @@ pub fn view(s: &IslandState) -> El {
                                 .truncate(),
                         ),
                 ),
+        );
+    }
+    if s.sessions.len() > 3 {
+        let extra = s.sessions.len() - 3;
+        pills = pills.child(
+            el().h(20.0)
+                .px(6.5)
+                .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
+                .fill(tok.chip)
+                .center()
+                .child(text(format!("+{extra}")).font(theme::font_caption()).color(TEXT_MUTED)),
         );
     }
 
@@ -153,7 +206,7 @@ pub fn view(s: &IslandState) -> El {
                 .hit()
                 .h(19.0)
                 .px(7.0)
-                .radius(9.5)
+                .radius(if tok.dot_matrix_bars { 6.0 } else { 9.5 })
                 .fill(if s.show_hooks_drawer {
                     tok.accent_primary.alpha(0.18)
                 } else {
@@ -190,11 +243,21 @@ pub fn view(s: &IslandState) -> El {
                 text(
                     s.hook_notice
                         .clone()
-                        .unwrap_or_else(|| "1-click installs ~/.claude, opencode, codex & ~/.agents hooks".into()),
+                        .unwrap_or_else(|| "Click an agent to connect or remove · stays on this PC".into()),
                 )
                 .font(theme::font_caption())
                 .color(TEXT_MUTED)
                 .truncate(),
+            )
+    } else if active.logs.is_empty() {
+        col()
+            .w_full()
+            .grow(1.0)
+            .center()
+            .child(
+                text("Waiting for next tool event…")
+                    .font(theme::font_caption())
+                    .color(TEXT_MUTED),
             )
     } else {
         let mut feed = col()
@@ -208,14 +271,14 @@ pub fn view(s: &IslandState) -> El {
             }
             let (prefix, op_alpha) = match idx {
                 0 => ("›", 1.0),
-                1 => ("·", 0.68),
-                _ => ("·", 0.45),
+                1 => ("·", 0.72),
+                _ => ("·", 0.48),
             };
             let dot_col = theme::activity_color(entry.activity).alpha(op_alpha);
             let mut r = row()
                 .key(format!("log-{idx}"))
                 .w_full()
-                .h(25.0)
+                .h(24.0)
                 .px(if tok.cardless { 4.0 } else { 9.0 })
                 .gap(7.0)
                 .radius(if tok.dot_matrix_bars { 6.0 } else { 8.0 })
@@ -224,7 +287,7 @@ pub fn view(s: &IslandState) -> El {
                 .items_center()
                 .child(text(prefix).font(theme::font_mono()).color(dot_col))
                 .child(
-                    el().w(56.0).clip_rounded(0.0).child(
+                    el().w(60.0).clip_rounded(0.0).child(
                         text(entry.tool.clone())
                             .font(theme::font_caption())
                             .color(TEXT_PRIMARY.alpha(op_alpha))
@@ -369,18 +432,23 @@ pub fn approval_view(s: &IslandState) -> El {
                 ),
         );
 
-    let command_box = el()
+    let command_box = row()
         .w_full()
         .px(12.0)
         .py(9.0)
+        .gap(6.0)
+        .items_center()
         .radius(if tok.dot_matrix_bars { 8.0 } else { 12.0 })
         .fill(if tok.cardless { tok.chip } else { tok.card })
-        .border(1.0, theme::accent_amber().alpha(0.20))
+        .border(1.0, theme::accent_amber().alpha(0.28))
+        .child(text("$").font(theme::font_mono()).color(theme::accent_amber()))
         .child(
-            text(format!("$ {}", prompt.command))
-                .font(theme::font_mono())
-                .color(tok.accent_primary)
-                .truncate(),
+            el().grow(1.0).clip_rounded(0.0).child(
+                text(prompt.command.clone())
+                    .font(theme::font_mono())
+                    .color(TEXT_PRIMARY)
+                    .truncate(),
+            ),
         );
 
     let actions = row()
@@ -432,9 +500,19 @@ pub fn approval_view(s: &IslandState) -> El {
         .w_full()
         .h_full()
         .padding(14.0)
-        .gap(10.0)
+        .gap(8.0)
         .child(header)
         .child(command_box)
         .child(spacer())
+        .child(
+            row()
+                .w_full()
+                .px(2.0)
+                .child(
+                    text("Runs only if you allow · Auto-denies on timeout")
+                        .font(theme::font_caption())
+                        .color(TEXT_MUTED),
+                ),
+        )
         .child(actions)
 }

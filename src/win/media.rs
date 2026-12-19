@@ -12,7 +12,7 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<MediaCommand> {
     let (tx, rx) = mpsc::channel::<MediaCommand>();
 
     std::thread::Builder::new()
-        .name("rune-island-media".into())
+        .name("cove-media".into())
         .spawn(move || {
             #[cfg(windows)]
             run_windows_media_loop(overlay, rx);
@@ -165,7 +165,7 @@ fn run_windows_media_loop(overlay: OverlayHandle<IslandState>, rx: mpsc::Receive
                     let a_clone = artist.clone();
                     let t_clone = title.clone();
                     std::thread::Builder::new()
-                        .name("rune-island-lyrics".into())
+                        .name("cove-lyrics".into())
                         .spawn(move || {
                             let resolved = lyrics::resolve_track_lyrics(
                                 &a_clone,
@@ -245,10 +245,11 @@ fn read_thumbnail_bytes(
 
     let thumb_ref = props.Thumbnail().ok()?;
     let stream = thumb_ref.OpenReadAsync().ok()?.join().ok()?;
-    let size = stream.Size().ok()? as u32;
-    if size == 0 || size > 8 * 1024 * 1024 {
+    let size_u64 = stream.Size().ok()?;
+    if size_u64 == 0 || size_u64 > 8 * 1024 * 1024 {
         return None;
     }
+    let size = size_u64 as u32;
     let input = stream.GetInputStreamAt(0).ok()?;
     let reader = DataReader::CreateDataReader(&input).ok()?;
     let loaded = reader.LoadAsync(size).ok()?.join().ok()?;
@@ -307,5 +308,18 @@ fn clean_app_name(raw: &str) -> String {
         "Media".into()
     } else {
         trimmed.to_owned()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::clean_app_name;
+
+    #[test]
+    fn cleans_smtc_source_app_names() {
+        assert_eq!(clean_app_name(r"C:\Program Files\Spotify\Spotify.exe"), "Spotify");
+        assert_eq!(clean_app_name("chrome.EXE"), "chrome");
+        assert_eq!(clean_app_name("AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"), "App");
+        assert_eq!(clean_app_name(""), "Media");
     }
 }

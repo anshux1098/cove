@@ -153,7 +153,11 @@ fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 .child(vertical_capsule_slider(
                     "control-volume-slider",
                     "System Volume",
-                    &theme::ICON_VOLUME,
+                    if s.system.muted || vol_pct == 0 {
+                        &theme::ICON_VOLUME_OFF
+                    } else {
+                        &theme::ICON_VOLUME
+                    },
                     vol_pct,
                     vol_fill,
                     SLIDER_W,
@@ -371,11 +375,14 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
 
     if s.audio_outputs.is_empty() {
         outputs_col = outputs_col.child(
-            el().w_full()
+            col()
+                .w_full()
                 .grow(1.0)
                 .center()
+                .gap(5.0)
+                .child(icon(&theme::ICON_HEADPHONES, 16.0).color(TEXT_MUTED))
                 .child(
-                    text("Default system speakers")
+                    text("Default output")
                         .font(theme::font_caption())
                         .color(TEXT_SECONDARY),
                 ),
@@ -447,9 +454,12 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
 
     if s.app_audio_sessions.is_empty() {
         mixer_col = mixer_col.child(
-            el().w_full()
+            col()
+                .w_full()
                 .grow(1.0)
                 .center()
+                .gap(5.0)
+                .child(icon(&theme::ICON_VOLUME, 16.0).color(TEXT_MUTED))
                 .child(
                     text("No apps playing audio")
                         .font(theme::font_caption())
@@ -472,6 +482,11 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             };
             const BAR_W: f32 = 96.0;
 
+            let app_label = if app.muted {
+                "Muted".to_owned()
+            } else {
+                format!("{}%", app.volume_percent)
+            };
             mixer_col = mixer_col.child(
                 row()
                     .key(format!("app-audio-{idx}"))
@@ -501,11 +516,11 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                             .child(
                                 icon(
                                     if app.muted {
-                                        &theme::ICON_MIC_OFF
+                                        &theme::ICON_VOLUME_OFF
                                     } else {
                                         &theme::ICON_VOLUME
                                     },
-                                    10.0,
+                                    10.5,
                                 )
                                 .color(color),
                             ),
@@ -514,7 +529,7 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                         el().grow(1.0).clip_rounded(0.0).child(
                             text(app.name.clone())
                                 .font(theme::font_caption())
-                                .color(TEXT_PRIMARY)
+                                .color(if app.muted { TEXT_SECONDARY } else { TEXT_PRIMARY })
                                 .truncate(),
                         ),
                     )
@@ -543,9 +558,15 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                             .child(theme::metric_bar(BAR_W, 5.0, ratio, color, tok)),
                     )
                     .child(
-                        text(format!("{}%", if app.muted { 0 } else { app.volume_percent }))
-                            .font(theme::font_mono())
-                            .color(color),
+                        el().w(38.0).items_end().child(
+                            text(app_label)
+                                .font(if app.muted {
+                                    theme::font_caption()
+                                } else {
+                                    theme::font_mono()
+                                })
+                                .color(color),
+                        ),
                     ),
             );
         }
@@ -558,7 +579,7 @@ fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         .gap(10.0)
         .items_center()
         .child(outputs_col)
-        .child(el().w(1.0).h(106.0).fill(tok.divider.alpha(0.7)))
+        .child(el().w(1.0).h(106.0).fill(theme::scale_alpha(tok.divider, 0.90)))
         .child(mixer_col)
 }
 
@@ -579,23 +600,29 @@ fn vertical_capsule_slider(
     let fill_h = (h * ratio).round();
     let empty_h = (h - fill_h).max(0.0);
 
-    let icon_on_fill = ratio >= 0.22 && tok.preset == ThemePreset::PureVoid;
-    let pct_on_fill = ratio >= 0.42 && tok.preset == ThemePreset::PureVoid;
+    let icon_on_fill = ratio >= 0.16;
+    let pct_on_fill = ratio >= 0.34;
+    let ink_on_fill = theme::on_fill_ink(fill_color);
     let fg = if icon_on_fill {
-        Color::BLACK
+        ink_on_fill
     } else {
         TEXT_PRIMARY
     };
     let pct_fg = if pct_on_fill {
-        Color::BLACK.alpha(0.84)
+        theme::scale_alpha(ink_on_fill, 0.90)
     } else {
-        TEXT_SECONDARY
+        TEXT_PRIMARY.alpha(0.88)
     };
 
     let bg = if tok.cardless {
         Color { r: 1.0, g: 1.0, b: 1.0, a: 0.06 }
     } else {
         tok.card
+    };
+    let border_col = if tok.cardless {
+        Color { r: 1.0, g: 1.0, b: 1.0, a: 0.10 }
+    } else {
+        tok.card_border
     };
 
     let meter = col()
@@ -613,7 +640,7 @@ fn vertical_capsule_slider(
         .child(spacer())
         .child(
             text(format!("{percent}%"))
-                .font(rune::TextStyle::new(9.5, 600.0).features("'tnum' 1"))
+                .font(rune::TextStyle::new(9.5, 650.0).features("'tnum' 1"))
                 .color(pct_fg),
         )
         .child(icon(glyph, 14.0).color(fg));
@@ -626,7 +653,8 @@ fn vertical_capsule_slider(
         .radius(radius)
         .clip_rounded(radius)
         .fill(bg)
-        .border(1.0, tok.card_border)
+        .hover_fill(tok.card_hover)
+        .border(1.0, border_col)
         .on_drag(move |s: &mut IslandState, d, tx| {
             let frac = (1.0 - (d.y / h)).clamp(0.0, 1.0);
             let pct = (frac * 100.0).round() as u8;
@@ -680,7 +708,7 @@ fn quick_tile(
         .label(title.to_owned())
         .hit()
         .grow(1.0)
-        .h(37.0)
+        .h(42.0)
         .px(8.0)
         .gap(7.0)
         .radius(if tok.dot_matrix_bars { 8.0 } else { 11.0 })

@@ -366,25 +366,27 @@ fn run_win32_capture(mode: CaptureMode) -> i32 {
                                     CaptureMode::ColorPicker => {
                                         let (cx, cy) = st.cur_pt;
                                         let (r, g, b) = st.pixel_rgb(cx, cy);
-                                        let box_x = (cx + 20).min(st.vw - 170);
-                                        let box_y = (cy + 20).min(st.vh - 130);
+                                        let box_w = 184;
+                                        let box_h = 114;
+                                        let box_x = (cx + 20).min(st.vw - box_w - 8).max(0);
+                                        let box_y = (cy + 20).min(st.vh - box_h - 8).max(0);
 
                                         let bg_rect = RECT {
                                             left: box_x,
                                             top: box_y,
-                                            right: box_x + 150,
-                                            bottom: box_y + 114,
+                                            right: box_x + box_w,
+                                            bottom: box_y + box_h,
                                         };
                                         let dark_br = CreateSolidBrush(COLORREF(0x00121010));
                                         let _ = FillRect(back_dc, &bg_rect, dark_br);
                                         let _ = DeleteObject(dark_br.into());
 
-                                        // Zoomed 13x13 loupe
+                                        // Zoomed 17x9 loupe
                                         let _ = StretchBlt(
                                             back_dc,
                                             box_x + 8,
                                             box_y + 8,
-                                            134,
+                                            box_w - 16,
                                             68,
                                             Some(st.mem_dc),
                                             (cx - 8).max(0),
@@ -430,7 +432,7 @@ fn run_win32_capture(mode: CaptureMode) -> i32 {
             }
         }
 
-        let class_name: Vec<u16> = "RuneIslandCaptureClass".encode_utf16().chain(Some(0)).collect();
+        let class_name: Vec<u16> = "CoveCaptureClass".encode_utf16().chain(Some(0)).collect();
         let cross = LoadCursorW(None, IDC_CROSS).ok().unwrap_or_default();
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
@@ -440,7 +442,7 @@ fn run_win32_capture(mode: CaptureMode) -> i32 {
         };
         RegisterClassW(&wc);
 
-        let title: Vec<u16> = "RuneIslandCapture".encode_utf16().chain(Some(0)).collect();
+        let title: Vec<u16> = "CoveCapture".encode_utf16().chain(Some(0)).collect();
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             PCWSTR(class_name.as_ptr()),
@@ -455,6 +457,12 @@ fn run_win32_capture(mode: CaptureMode) -> i32 {
             None,
             None,
         ) else {
+            CAP_STATE.with(|c| {
+                if let Some(st) = c.borrow_mut().take() {
+                    let _ = DeleteObject(st.bmp.into());
+                    let _ = DeleteDC(st.mem_dc);
+                }
+            });
             return 1;
         };
         let _ = SetForegroundWindow(hwnd);
@@ -510,9 +518,7 @@ fn run_winrt_ocr(bgra: &[u8], width: u32, height: u32) -> Result<String, String>
     use windows::Storage::Streams::DataWriter;
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-    }
+    let co_init_ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() };
     let res = (|| {
         let writer = DataWriter::new().map_err(|e| format!("DataWriter: {e}"))?;
         writer
@@ -538,13 +544,15 @@ fn run_winrt_ocr(bgra: &[u8], width: u32, height: u32) -> Result<String, String>
         let text = result.Text().map_err(|e| format!("Result.Text: {e}"))?;
         Ok(text.to_string_lossy())
     })();
-    unsafe { CoUninitialize() };
+    if co_init_ok {
+        unsafe { CoUninitialize() };
+    }
     res
 }
 
 #[cfg(windows)]
 fn set_clipboard_unicode(text: &str) {
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
@@ -559,6 +567,7 @@ fn set_clipboard_unicode(text: &str) {
         };
         let ptr = GlobalLock(hmem) as *mut u16;
         if ptr.is_null() {
+            let _ = GlobalFree(Some(hmem));
             return;
         }
         std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
@@ -566,10 +575,12 @@ fn set_clipboard_unicode(text: &str) {
 
         if OpenClipboard(None).is_ok() {
             let _ = EmptyClipboard();
-            let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hmem.0)));
+            if SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hmem.0))).is_err() {
+                let _ = GlobalFree(Some(hmem));
+            }
             let _ = CloseClipboard();
         } else {
-            let _ = hmem;
+            let _ = GlobalFree(Some(hmem));
         }
     }
 }
@@ -593,5 +604,26 @@ fn notify_island(title: &str, body: &str) {
         );
         let _ = stream.write_all(req.as_bytes());
         let _ = stream.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_hex_color, rgb_to_hsl};
+
+    #[test]
+    fn parses_hex_and_rejects_invalid_strings() {
+        assert!(parse_hex_color("#38BDF8").is_some());
+        assert!(parse_hex_color("  #000000  ").is_some());
+        assert!(parse_hex_color("#FFF").is_none());
+        assert!(parse_hex_color("38BDF8").is_none());
+        assert!(parse_hex_color("#GGGGGG").is_none());
+    }
+
+    #[test]
+    fn converts_rgb_to_hsl() {
+        assert_eq!(rgb_to_hsl(255, 0, 0), (0, 100, 50));
+        assert_eq!(rgb_to_hsl(0, 255, 0), (120, 100, 50));
+        assert_eq!(rgb_to_hsl(128, 128, 128).1, 0);
     }
 }

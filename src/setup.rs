@@ -27,20 +27,38 @@ pub fn run_install() -> i32 {
     #[cfg(windows)]
     {
         let Ok(src) = std::env::current_exe() else {
+            show_error("Could not determine the installer executable path.");
             return 1;
         };
         let dir = install_dir();
-        if std::fs::create_dir_all(&dir).is_err() {
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            show_error(&format!(
+                "Could not create Cove install folder:\n{}\n\n{err}",
+                dir.display()
+            ));
             return 1;
         }
         let dst = dir.join("cove.exe");
         if src != dst {
-            let _ = std::fs::copy(&src, &dst);
+            if let Err(err) = copy_with_running_stop(&src, &dst) {
+                show_error(&format!(
+                    "Could not install Cove to:\n{}\n\n{err}\n\nPlease quit Cove from the system tray and try again.",
+                    dst.display()
+                ));
+                return 1;
+            }
         }
-        register_uninstall(&dst);
-        create_start_menu_shortcut(&dst);
+        if let Err(err) = register_uninstall(&dst) {
+            eprintln!("cove: failed to register uninstall entry: {err}");
+        }
+        if let Err(err) = create_start_menu_shortcut(&dst) {
+            eprintln!("cove: failed to create Start Menu shortcut: {err}");
+        }
         let _ = crate::win::startup::set_autostart_for_exe(true, &dst.to_string_lossy());
-        let _ = std::process::Command::new(&dst).spawn();
+        if let Err(err) = std::process::Command::new(&dst).spawn() {
+            show_error(&format!("Cove was installed, but failed to launch:\n{err}"));
+            return 1;
+        }
         0
     }
     #[cfg(not(windows))]
@@ -52,11 +70,15 @@ pub fn run_install() -> i32 {
 pub fn run_uninstall() -> i32 {
     #[cfg(windows)]
     {
+        stop_running_cove_instances(true);
         let _ = crate::win::startup::set_autostart_enabled(false);
         remove_uninstall_entry();
         remove_start_menu_shortcut();
         let dir = install_dir();
-        let _ = std::fs::remove_dir_all(&dir);
+        if std::fs::remove_dir_all(&dir).is_err() && dir.exists() {
+            // If invoked from inside the install dir, schedule cleanup right after exit.
+            schedule_delayed_dir_delete(&dir);
+        }
         0
     }
     #[cfg(not(windows))]
@@ -66,7 +88,64 @@ pub fn run_uninstall() -> i32 {
 }
 
 #[cfg(windows)]
-fn register_uninstall(exe: &std::path::Path) {
+fn copy_with_running_stop(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    if std::fs::copy(src, dst).is_ok() {
+        return Ok(());
+    }
+    // `cove.exe` is likely running and holding a file lock — stop it and retry.
+    stop_running_cove_instances(false);
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    if std::fs::copy(src, dst).is_ok() {
+        return Ok(());
+    }
+    stop_running_cove_instances(true);
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    std::fs::copy(src, dst)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn stop_running_cove_instances(force: bool) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let self_pid = std::process::id();
+    let filter = format!("PID ne {self_pid}");
+    let mut args = vec!["/IM", "cove.exe", "/FI", &filter];
+    if force {
+        args.push("/F");
+    }
+    let _ = std::process::Command::new("taskkill")
+        .args(&args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+#[cfg(windows)]
+fn schedule_delayed_dir_delete(dir: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let escaped = dir.to_string_lossy().replace('"', "\"\"");
+    let cmd = format!("timeout /t 2 /nobreak >nul & rmdir /s /q \"{escaped}\"");
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", &cmd])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
+
+#[cfg(windows)]
+fn show_error(message: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows::core::{PCWSTR, w};
+
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let _ = MessageBoxW(None, PCWSTR(text.as_ptr()), w!("Cove Setup"), MB_OK | MB_ICONERROR);
+    }
+}
+
+#[cfg(windows)]
+fn register_uninstall(exe: &std::path::Path) -> Result<(), String> {
     use windows::Win32::System::Registry::{
         HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
         RegCreateKeyExW, RegSetValueExW,
@@ -80,7 +159,7 @@ fn register_uninstall(exe: &std::path::Path) {
 
     unsafe {
         let mut hkey = Default::default();
-        if RegCreateKeyExW(
+        RegCreateKeyExW(
             HKEY_CURRENT_USER,
             PCWSTR(subkey.as_ptr()),
             Some(0),
@@ -91,10 +170,8 @@ fn register_uninstall(exe: &std::path::Path) {
             &mut hkey,
             None,
         )
-        .is_err()
-        {
-            return;
-        }
+        .ok()
+        .map_err(|e| e.to_string())?;
 
         let set_sz = |name: &str, val: &str| {
             let k: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
@@ -113,6 +190,7 @@ fn register_uninstall(exe: &std::path::Path) {
 
         let _ = RegCloseKey(hkey);
     }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -141,23 +219,44 @@ fn shortcut_path() -> PathBuf {
 }
 
 #[cfg(windows)]
-fn create_start_menu_shortcut(exe: &std::path::Path) {
+fn create_start_menu_shortcut(exe: &std::path::Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let lnk = shortcut_path();
+    if let Some(parent) = lnk.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     let script = format!(
         "$ws=New-Object -ComObject WScript.Shell;$s=$ws.CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.Save()",
         lnk.to_string_lossy().replace('\'', "''"),
         exe.to_string_lossy().replace('\'', "''"),
         install_dir().to_string_lossy().replace('\'', "''"),
     );
-    let _ = std::process::Command::new("powershell")
+    let status = std::process::Command::new("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .creation_flags(CREATE_NO_WINDOW)
-        .status();
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("PowerShell exited with {status}"))
+    }
 }
 
 #[cfg(windows)]
 fn remove_start_menu_shortcut() {
     let _ = std::fs::remove_file(shortcut_path());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{install_dir, should_run_setup};
+
+    #[test]
+    fn detects_setup_flag_and_install_dir_name() {
+        assert!(should_run_setup(&["cove.exe".into(), "--setup".into()]));
+        assert!(!should_run_setup(&["cove.exe".into()]));
+        assert!(install_dir().ends_with("Programs\\Cove") || install_dir().ends_with("Programs/Cove"));
+    }
 }

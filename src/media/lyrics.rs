@@ -1,5 +1,5 @@
 //! Synced Lyrics Engine adapted from `C:\lyricsh\minimal-lyrics-rune`:
-//! - Checks local `.lrc` cache folders (`C:\lyricsh\MinimalLyrics\@Resources\Lyrics`, Rainmeter MinimalLyrics, and `%APPDATA%\RuneIsland\Lyrics`)
+//! - Checks local `.lrc` cache folders (`C:\lyricsh\MinimalLyrics\@Resources\Lyrics`, Rainmeter MinimalLyrics, `%APPDATA%\Cove\Lyrics`, and legacy `%APPDATA%\RuneIsland\Lyrics`)
 //! - 4-stage metadata normalizer (strips channel suffixes, VEVO, YouTube noise, extracts embedded `Artist - Title`)
 //! - Enhanced LRC parser (`[mm:ss.xx]` lines + `<mm:ss.xx>` word tags + `[offset:ms]`)
 //! - Async 3-provider waterfall fetcher (LRCLIB -> Musixmatch -> NetEase) that saves fetched `.lrc` locally.
@@ -14,7 +14,7 @@ use serde::Deserialize;
 
 pub const BREAK_MARKER: &str = "♪ • • •";
 
-const USER_AGENT: &str = "RuneIsland/1.0";
+const USER_AGENT: &str = "Cove/2.0";
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const LRC_API_SEARCH: &str = "https://lrclib.net/api/search";
 const MXM_API_BASE: &str = "https://apic-desktop.musixmatch.com/ws/1.1/";
@@ -68,7 +68,7 @@ impl LyricsTrack {
 
 pub fn candidate_lyrics_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    // User's primary C:\lyricsh folder + Rainmeter MinimalLyrics folder + AppData RuneIsland cache
+    // Primary C:\lyricsh folder + Rainmeter MinimalLyrics + Cove data cache + legacy RuneIsland fallback
     dirs.push(PathBuf::from(r"C:\lyricsh\MinimalLyrics\@Resources\Lyrics"));
     if let Ok(profile) = std::env::var("USERPROFILE")
         && !profile.trim().is_empty()
@@ -83,10 +83,14 @@ pub fn candidate_lyrics_dirs() -> Vec<PathBuf> {
                 .join("Lyrics"),
         );
     }
+    dirs.push(crate::config::data_dir().join("Lyrics"));
     if let Ok(appdata) = std::env::var("APPDATA")
         && !appdata.trim().is_empty()
     {
-        dirs.push(PathBuf::from(appdata).join("RuneIsland").join("Lyrics"));
+        let legacy = PathBuf::from(appdata).join("RuneIsland").join("Lyrics");
+        if !dirs.contains(&legacy) {
+            dirs.push(legacy);
+        }
     }
     dirs
 }
@@ -97,9 +101,7 @@ pub fn preferred_cache_dir() -> PathBuf {
             return dir;
         }
     }
-    let fallback = candidate_lyrics_dirs()
-        .pop()
-        .unwrap_or_else(|| std::env::temp_dir().join("RuneIslandLyrics"));
+    let fallback = crate::config::data_dir().join("Lyrics");
     let _ = fs::create_dir_all(&fallback);
     fallback
 }
@@ -961,5 +963,25 @@ pub fn fetch_lyrics_multi_provider(artist: &str, title: &str, duration: f64) -> 
         FetchOutcome::Instrumental
     } else {
         FetchOutcome::NotFound
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clean_filename, parse_lrc_text};
+
+    #[test]
+    fn parses_lrc_with_offset_and_word_tags() {
+        let raw = "[offset:500]\n[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05.00]\n";
+        let (entries, offset) = parse_lrc_text(raw);
+        assert_eq!(offset, 0.5);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text, "Hello world");
+        assert!(entries[1].is_break);
+    }
+
+    #[test]
+    fn cleans_invalid_windows_filename_chars() {
+        assert_eq!(clean_filename("Track: \"Live\" / 2026?"), "Track Live  2026");
     }
 }

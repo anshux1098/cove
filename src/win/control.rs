@@ -62,19 +62,7 @@ pub fn open_night_light_settings() {
 }
 
 pub fn open_ms_settings(uri: &str) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", uri])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = uri;
-    }
+    let _ = crate::win::apps::shell_open_target(uri);
 }
 
 /// Reads current Windows Wi-Fi and Bluetooth radio states (`None` if no hardware radio).
@@ -272,10 +260,12 @@ pub fn set_default_audio_output_async(device_id: String) {
             use windows::core::PCWSTR;
 
             unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let co_init_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
                 let wide: Vec<u16> = device_id.encode_utf16().chain([0]).collect();
                 let _ = policy::set_default(PCWSTR(wide.as_ptr()));
-                CoUninitialize();
+                if co_init_ok {
+                    CoUninitialize();
+                }
             }
         });
     }
@@ -460,7 +450,7 @@ fn update_app_audio(exe_key: &str, volume: Option<u8>, mute: Option<bool>) {
     use windows::core::{Interface, PWSTR};
 
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let co_init_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         if let Ok(enumerator) =
             CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
             && let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)
@@ -513,7 +503,9 @@ fn update_app_audio(exe_key: &str, volume: Option<u8>, mute: Option<bool>) {
                 }
             }
         }
-        CoUninitialize();
+        if co_init_ok {
+            CoUninitialize();
+        }
     }
 }
 
@@ -531,7 +523,11 @@ pub fn fetch_weather_short() -> Option<String> {
     let mut raw = Vec::new();
     let _ = stream.take(4096).read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw);
-    let (_, body) = text.split_once("\r\n\r\n")?;
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let status_line = head.lines().next().unwrap_or("");
+    if !status_line.starts_with("HTTP/1.") || !status_line.contains(" 200 ") {
+        return None;
+    }
     parse_wttr_response(body)
 }
 
@@ -557,4 +553,28 @@ pub fn short_audio_name(name: &str) -> String {
         }
     }
     trimmed.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_wttr_response, short_audio_name};
+
+    #[test]
+    fn parses_wttr_and_rejects_errors() {
+        assert_eq!(parse_wttr_response("+18°C|Sunny\n").as_deref(), Some("18°C Sunny"));
+        assert_eq!(
+            parse_wttr_response("-2°C|Light rain, mist\r\n").as_deref(),
+            Some("-2°C Light rain")
+        );
+        assert!(parse_wttr_response("<html>502 Bad Gateway</html>").is_none());
+        assert!(parse_wttr_response("|Sunny").is_none());
+        assert!(parse_wttr_response("20°C|").is_none());
+    }
+
+    #[test]
+    fn shortens_audio_device_names() {
+        assert_eq!(short_audio_name("Speakers (Realtek(R) Audio)"), "Speakers");
+        assert_eq!(short_audio_name("AirPods Pro"), "AirPods Pro");
+        assert_eq!(short_audio_name(" (USB)"), "(USB)");
+    }
 }

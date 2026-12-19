@@ -27,29 +27,76 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
     spawn_hotkey_thread(overlay.clone(), tx.clone());
 
     std::thread::Builder::new()
-        .name("rune-island-system".into())
+        .name("cove-system".into())
         .spawn(move || {
             #[cfg(windows)]
             let _com = ComGuard::init();
 
             let ov_apps = overlay.clone();
-            std::thread::spawn(move || {
-                let apps = crate::win::apps::scan_start_menu_apps();
-                ov_apps.update(move |s, _| {
-                    s.installed_apps = apps;
-                });
-            });
+            std::thread::Builder::new()
+                .name("cove-apps-scan".into())
+                .spawn(move || {
+                    let apps = crate::win::apps::scan_start_menu_apps();
+                    ov_apps.update(move |s, _| {
+                        s.installed_apps = apps;
+                    });
+                })
+                .ok();
+
+            // Keep slow WinRT radio queries & WASAPI enumeration off the fast 250ms OSD/hotkey/timer loop.
+            let radio_cache = std::sync::Arc::new(std::sync::Mutex::new((None::<bool>, None::<bool>)));
+            let radio_cache_bg = radio_cache.clone();
+            std::thread::Builder::new()
+                .name("cove-radios".into())
+                .spawn(move || {
+                    #[cfg(windows)]
+                    let _com = ComGuard::init();
+                    loop {
+                        let next = crate::win::control::read_radio_states();
+                        if let Ok(mut g) = radio_cache_bg.lock() {
+                            *g = next;
+                        }
+                        std::thread::sleep(Duration::from_secs(3));
+                    }
+                })
+                .ok();
+
+            let output_name_cache = std::sync::Arc::new(std::sync::Mutex::new("Speakers".to_owned()));
+            let output_name_bg = output_name_cache.clone();
+            let ov_audio = overlay.clone();
+            std::thread::Builder::new()
+                .name("cove-audio-poll".into())
+                .spawn(move || {
+                    #[cfg(windows)]
+                    let _com = ComGuard::init();
+                    let mut prev_outputs: Vec<AudioOutputDevice> = Vec::new();
+                    let mut prev_app_audio: Vec<AppAudioSession> = Vec::new();
+                    loop {
+                        let outputs = crate::win::control::list_audio_outputs();
+                        let apps = crate::win::control::list_app_audio_sessions();
+                        if let Some(def) = outputs.iter().find(|d| d.is_default)
+                            && let Ok(mut g) = output_name_bg.lock()
+                        {
+                            *g = crate::win::control::short_audio_name(&def.name);
+                        }
+                        if outputs != prev_outputs || apps != prev_app_audio {
+                            prev_outputs = outputs.clone();
+                            prev_app_audio = apps.clone();
+                            ov_audio.update(move |s, _| {
+                                s.audio_outputs = outputs;
+                                s.app_audio_sessions = apps;
+                            });
+                        }
+                        std::thread::sleep(Duration::from_millis(1500));
+                    }
+                })
+                .ok();
 
             let mut last_sys_poll = Instant::now() - Duration::from_secs(10);
-            let mut last_audio_poll = Instant::now() - Duration::from_secs(10);
             let mut last_reminder_poll = Instant::now() - Duration::from_secs(5);
             let mut last_weather_poll = Instant::now() - Duration::from_secs(3600);
             let mut prev_sys: Option<SystemState> = None;
             let mut prev_sent_sys: Option<SystemState> = None;
-            let mut prev_outputs: Vec<AudioOutputDevice> = Vec::new();
-            let mut prev_app_audio: Vec<AppAudioSession> = Vec::new();
-            let mut cached_radios: (Option<bool>, Option<bool>) = (None, None);
-            let mut cached_output_name: String = "Speakers".into();
             let mut cached_weather: Option<String> = None;
             let mut prev_cpu_times: Option<(u64, u64, u64)> = None;
             let mut prev_caps: Option<bool> = None;
@@ -120,30 +167,23 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                     });
                 }
 
-                let mut audio_update: Option<(Vec<AudioOutputDevice>, Vec<AppAudioSession>)> = None;
-                if now.duration_since(last_audio_poll) >= Duration::from_millis(1200) {
-                    last_audio_poll = now;
-                    let outputs = crate::win::control::list_audio_outputs();
-                    let apps = crate::win::control::list_app_audio_sessions();
-                    cached_radios = crate::win::control::read_radio_states();
-                    if let Some(def) = outputs.iter().find(|d| d.is_default) {
-                        cached_output_name = crate::win::control::short_audio_name(&def.name);
-                    }
-                    if outputs != prev_outputs || apps != prev_app_audio {
-                        prev_outputs = outputs.clone();
-                        prev_app_audio = apps.clone();
-                        audio_update = Some((outputs, apps));
-                    }
-                }
-
                 let poll_sys = now.duration_since(last_sys_poll) >= Duration::from_millis(600);
                 let mut detected_osd: Option<HardwareOsdKind> = caps_changed;
                 let sys_snapshot = if poll_sys {
                     last_sys_poll = now;
                     let mut next = read_system_state(&mut prev_cpu_times);
-                    next.wifi_on = cached_radios.0;
-                    next.bluetooth_on = cached_radios.1;
-                    next.audio_output_name = cached_output_name.clone();
+                    if let Ok(r) = radio_cache.try_lock() {
+                        next.wifi_on = r.0;
+                        next.bluetooth_on = r.1;
+                    } else if let Some(prev) = &prev_sys {
+                        next.wifi_on = prev.wifi_on;
+                        next.bluetooth_on = prev.bluetooth_on;
+                    }
+                    if let Ok(name) = output_name_cache.try_lock() {
+                        next.audio_output_name = name.clone();
+                    } else if let Some(prev) = &prev_sys {
+                        next.audio_output_name = prev.audio_output_name.clone();
+                    }
                     if let Some(prev) = &prev_sys {
                         next.brightness_percent = prev.brightness_percent;
                         next.power_profile = prev.power_profile;
@@ -178,7 +218,6 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                 if (!was_fullscreen || sys_update.is_some())
                     && (detected_osd.is_some()
                         || sys_update.is_some()
-                        || audio_update.is_some()
                         || crate::state::IDLE_NEEDS_TICK.load(std::sync::atomic::Ordering::Relaxed))
                 {
                     if let Some(ref s) = sys_update {
@@ -227,10 +266,6 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                         if let Some(kind) = detected_osd {
                             s.trigger_osd(kind);
                         }
-                        if let Some((outputs, apps)) = audio_update {
-                            s.audio_outputs = outputs;
-                            s.app_audio_sessions = apps;
-                        }
                         if let Some(mut sys) = sys_update {
                             sys.brightness_percent = s.system.brightness_percent;
                             sys.power_profile = s.system.power_profile;
@@ -257,16 +292,22 @@ fn spawn_hotkey_thread(overlay: OverlayHandle<IslandState>, vol_tx: Sender<Volum
     use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
 
     std::thread::Builder::new()
-        .name("rune-island-hotkeys".into())
+        .name("cove-hotkeys".into())
         .spawn(move || unsafe {
             let mods = MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
-            let _ = RegisterHotKey(None, HK_TOGGLE_ISLAND, mods, b'I' as u32);
-            let _ = RegisterHotKey(None, HK_TOGGLE_MIC, mods, b'M' as u32);
-            let _ = RegisterHotKey(None, HK_ALLOW_PROMPT, mods, b'Y' as u32);
-            let _ = RegisterHotKey(None, HK_DENY_PROMPT, mods, b'N' as u32);
-            let _ = RegisterHotKey(None, HK_SCREEN_OCR, mods, b'O' as u32);
-            let _ = RegisterHotKey(None, HK_COLOR_PICKER, mods, b'C' as u32);
-            let _ = RegisterHotKey(None, HK_OMNIBAR, MOD_ALT | MOD_NOREPEAT, 0x20);
+            for (id, m, vk, label) in [
+                (HK_TOGGLE_ISLAND, mods, b'I' as u32, "Alt+Shift+I"),
+                (HK_TOGGLE_MIC, mods, b'M' as u32, "Alt+Shift+M"),
+                (HK_ALLOW_PROMPT, mods, b'Y' as u32, "Alt+Shift+Y"),
+                (HK_DENY_PROMPT, mods, b'N' as u32, "Alt+Shift+N"),
+                (HK_SCREEN_OCR, mods, b'O' as u32, "Alt+Shift+O"),
+                (HK_COLOR_PICKER, mods, b'C' as u32, "Alt+Shift+C"),
+                (HK_OMNIBAR, MOD_ALT | MOD_NOREPEAT, 0x20, "Alt+Space"),
+            ] {
+                if let Err(err) = RegisterHotKey(None, id, m, vk) {
+                    eprintln!("cove: failed to register hotkey {label}: {err}");
+                }
+            }
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -493,25 +534,25 @@ fn detect_window_states() -> (bool, bool) {
 }
 
 #[cfg(windows)]
-struct ComGuard;
+struct ComGuard(bool);
 
 #[cfg(windows)]
 impl ComGuard {
     fn init() -> Self {
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        Self
+        let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+        Self(ok)
     }
 }
 
 #[cfg(windows)]
 impl Drop for ComGuard {
     fn drop(&mut self) {
-        use windows::Win32::System::Com::CoUninitialize;
-        unsafe {
-            CoUninitialize();
+        if self.0 {
+            use windows::Win32::System::Com::CoUninitialize;
+            unsafe {
+                CoUninitialize();
+            }
         }
     }
 }

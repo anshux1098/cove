@@ -11,23 +11,42 @@ pub fn view(s: &IslandState) -> El {
     let tok = theme::surface_tokens(s.theme, s.form_factor == FormFactor::DockedNotch);
     let accent = tok.accent_primary;
 
+    let is_move = s.shelf_drag_mode == ShelfDragMode::Move;
+    let status_text = if let Some(qr) = &s.qr_drop {
+        format!("LAN QR Drop · {} left", qr.remaining_label())
+    } else if s.shelf_items.is_empty() {
+        "Drop files here to hold them".to_owned()
+    } else if is_move {
+        "Drag out moves · removes original".to_owned()
+    } else if s.shelf_items.len() > 3 {
+        format!("Drag out copies · +{} more", s.shelf_items.len() - 3)
+    } else {
+        "Drag out copies · keeps original".to_owned()
+    };
+
+    let btn_r = if tok.dot_matrix_bars { 6.0 } else { 10.0 };
     let mut header = row()
         .w_full()
+        .h(21.0)
         .items_center()
         .gap(6.0)
-        .child(icon(&theme::ICON_FOLDER, 14.0).color(accent))
+        .child(icon(&theme::ICON_FOLDER, 12.5).color(if is_move && s.qr_drop.is_none() && !s.shelf_items.is_empty() {
+            theme::accent_amber()
+        } else {
+            accent
+        }))
         .child(
-            text(if let Some(qr) = &s.qr_drop {
-                format!("LAN QR Drop · {} left", qr.remaining_label())
-            } else if s.shelf_items.is_empty() {
-                "Drop Shelf".to_owned()
-            } else {
-                format!("Shelf · {} held", s.shelf_items.len())
-            })
-            .font(theme::font_title())
-            .color(TEXT_PRIMARY),
-        )
-        .child(spacer());
+            el().grow(1.0).clip_rounded(0.0).child(
+                text(status_text)
+                    .font(theme::font_caption())
+                    .color(if is_move && s.qr_drop.is_none() && !s.shelf_items.is_empty() {
+                        theme::accent_amber()
+                    } else {
+                        TEXT_SECONDARY
+                    })
+                    .truncate(),
+            ),
+        );
 
     if s.qr_drop.is_some() {
         header = header.child(
@@ -37,7 +56,7 @@ pub fn view(s: &IslandState) -> El {
                 .hit()
                 .h(20.0)
                 .px(8.5)
-                .radius(10.0)
+                .radius(btn_r)
                 .fill(theme::accent_rose().alpha(0.18))
                 .hover_fill(theme::accent_rose().alpha(0.32))
                 .center()
@@ -52,8 +71,8 @@ pub fn view(s: &IslandState) -> El {
                     .label("Open Phone LAN QR Drop")
                     .hit()
                     .h(20.0)
-                    .px(8.5)
-                    .radius(10.0)
+                    .px(8.0)
+                    .radius(btn_r)
                     .fill(if !s.shelf_items.is_empty() {
                         theme::accent_emerald().alpha(0.18)
                     } else {
@@ -82,15 +101,15 @@ pub fn view(s: &IslandState) -> El {
                     .label("Add files to shelf")
                     .hit()
                     .h(20.0)
-                    .px(8.5)
-                    .radius(10.0)
+                    .px(8.0)
+                    .radius(btn_r)
                     .fill(accent.alpha(0.18))
                     .hover_fill(accent.alpha(0.30))
                     .center()
                     .on_press_tx(|_: &mut IslandState, tx| {
                         tx.open_files(
                             FileDialogOptions {
-                                title: "Add files to Rune Island Shelf".into(),
+                                title: "Add files to Cove Shelf".into(),
                                 ..Default::default()
                             },
                             |s: &mut IslandState, result, _| {
@@ -106,16 +125,15 @@ pub fn view(s: &IslandState) -> El {
             );
 
         if !s.shelf_items.is_empty() {
-            let is_move = s.shelf_drag_mode == ShelfDragMode::Move;
             header = header
                 .child(
                     el().key("shelf-mode-toggle")
                         .role("button")
-                        .label("Toggle Copy or Move on drag-out")
+                        .label("Toggle whether dragging files out copies or moves them")
                         .hit()
                         .h(20.0)
                         .px(7.5)
-                        .radius(10.0)
+                        .radius(btn_r)
                         .fill(if is_move {
                             theme::accent_amber().alpha(0.20)
                         } else {
@@ -133,12 +151,12 @@ pub fn view(s: &IslandState) -> El {
                         .center()
                         .on_press(|s: &mut IslandState| s.toggle_shelf_drag_mode())
                         .child(
-                            text(s.shelf_drag_mode.label())
+                            text(if is_move { "Drag: Move" } else { "Drag: Copy" })
                                 .font(theme::font_caption())
                                 .color(if is_move {
                                     theme::accent_amber()
                                 } else {
-                                    TEXT_SECONDARY
+                                    TEXT_PRIMARY
                                 }),
                         ),
                 )
@@ -149,7 +167,7 @@ pub fn view(s: &IslandState) -> El {
                         .hit()
                         .h(20.0)
                         .px(7.5)
-                        .radius(10.0)
+                        .radius(btn_r)
                         .fill(tok.chip)
                         .hover_fill(tok.chip_hover)
                         .center()
@@ -176,10 +194,11 @@ pub fn view(s: &IslandState) -> El {
             .gap(14.0)
             .items_center()
             .child(
-                el().size(100.0, 100.0)
-                    .padding(5.0)
+                el().size(98.0, 98.0)
+                    .padding(6.0)
                     .radius(if tok.dot_matrix_bars { 6.0 } else { 11.0 })
                     .fill(Color::WHITE)
+                    .border(1.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.35 })
                     .child(
                         el().w_full()
                             .h_full()
@@ -206,10 +225,12 @@ pub fn view(s: &IslandState) -> El {
                             .gap(6.0)
                             .items_center()
                             .child(
-                                text(format!("http://{}:{}", qr.lan_ip, qr.port))
-                                    .font(theme::font_mono())
-                                    .color(accent)
-                                    .truncate(),
+                                el().grow(1.0).clip_rounded(0.0).child(
+                                    text(format!("http://{}:{}", qr.lan_ip, qr.port))
+                                        .font(theme::font_mono())
+                                        .color(accent)
+                                        .truncate(),
+                                ),
                             )
                             .child(
                                 el().key("qr-copy-url")
@@ -218,9 +239,9 @@ pub fn view(s: &IslandState) -> El {
                                     .hit()
                                     .h(20.0)
                                     .px(8.0)
-                                    .radius(10.0)
-                                    .fill(tok.chip)
-                                    .hover_fill(tok.chip_hover)
+                                    .radius(btn_r)
+                                    .fill(accent.alpha(0.18))
+                                    .hover_fill(accent.alpha(0.30))
                                     .center()
                                     .on_press_tx(move |s: &mut IslandState, tx| {
                                         tx.copy(url_copy.clone());
@@ -231,7 +252,7 @@ pub fn view(s: &IslandState) -> El {
                                                 + std::time::Duration::from_secs(2),
                                         });
                                     })
-                                    .child(text("Copy Link").font(theme::font_caption()).color(TEXT_PRIMARY)),
+                                    .child(text("Copy Link").font(theme::font_caption()).color(accent)),
                             ),
                     )
                     .child(
@@ -327,8 +348,10 @@ fn shelf_tile(
     let preview = if let Some(img) = item.thumb.as_ref().filter(|i| i.size().is_some()) {
         el().size(36.0, 36.0)
             .radius(8.0)
+            .fill(Color { r: 0.0, g: 0.0, b: 0.0, a: 0.35 })
+            .border(1.0, tok.card_border)
             .clip_rounded(8.0)
-            .pixels_fit(img.pixels(), SurfaceFit::Fill)
+            .pixels_fit(img.pixels(), SurfaceFit::Fit)
     } else {
         el().size(36.0, 36.0)
             .radius(8.0)
@@ -344,8 +367,8 @@ fn shelf_tile(
         .hit()
         .grow(1.0)
         .h_full()
-        .padding(9.0)
-        .gap(6.0)
+        .padding(8.5)
+        .gap(5.0)
         .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
         .fill(if tok.cardless { tok.chip } else { tok.card })
         .hover_fill(tok.card_hover)
@@ -396,15 +419,17 @@ fn shelf_tile(
         )
         .child(spacer())
         .child(
-            text(item.name.clone())
-                .font(theme::font_body())
-                .color(TEXT_PRIMARY)
-                .truncate(),
+            el().w_full().clip_rounded(0.0).child(
+                text(item.name.clone())
+                    .font(theme::font_body())
+                    .color(TEXT_PRIMARY)
+                    .truncate(),
+            ),
         )
         .child(
             row()
                 .w_full()
-                .gap(6.0)
+                .gap(5.0)
                 .items_center()
                 .child(
                     el()
@@ -421,7 +446,7 @@ fn shelf_tile(
                                     + std::time::Duration::from_secs(2),
                             });
                         })
-                        .child(text("Copy").font(theme::font_caption()).color(accent)),
+                        .child(text("Path").font(theme::font_caption()).color(accent)),
                 )
                 .child(text("·").font(theme::font_caption()).color(TEXT_MUTED))
                 .child(

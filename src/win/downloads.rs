@@ -36,27 +36,14 @@ pub fn format_bytes(bytes: u64) -> String {
 }
 
 pub fn open_file_default(path: &std::path::Path) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let p = path.to_string_lossy().into_owned();
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &p])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = path;
-    }
+    let _ = crate::win::apps::shell_open_target(&path.to_string_lossy());
 }
 
 pub fn spawn(overlay: OverlayHandle<IslandState>) {
     #[cfg(windows)]
     {
         std::thread::Builder::new()
-            .name("rune-island-downloads".into())
+            .name("cove-downloads".into())
             .spawn(move || run_downloads_watcher(overlay))
             .ok();
     }
@@ -92,6 +79,15 @@ fn run_downloads_watcher(overlay: OverlayHandle<IslandState>) {
         .chain(Some(0))
         .collect();
 
+    struct HandleGuard(windows::Win32::Foundation::HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
     let Ok(handle) = (unsafe {
         CreateFileW(
             PCWSTR(wide.as_ptr()),
@@ -105,6 +101,7 @@ fn run_downloads_watcher(overlay: OverlayHandle<IslandState>) {
     }) else {
         return;
     };
+    let _handle_guard = HandleGuard(handle);
 
     let mut buf = vec![0u8; 8192];
     let mut recent: HashMap<PathBuf, Instant> = HashMap::new();
@@ -129,25 +126,37 @@ fn run_downloads_watcher(overlay: OverlayHandle<IslandState>) {
             continue;
         }
 
+        let valid_len = (bytes_ret as usize).min(buf.len());
         let mut offset = 0usize;
         let mut candidates: Vec<PathBuf> = Vec::new();
-        while offset < bytes_ret as usize {
+        let name_field_off = std::mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
+        while offset.saturating_add(name_field_off) <= valid_len {
             let info = unsafe { &*(buf.as_ptr().add(offset) as *const FILE_NOTIFY_INFORMATION) };
-            let name_len = (info.FileNameLength as usize) / 2;
-            let name_slice =
-                unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), name_len) };
-            let rel = String::from_utf16_lossy(name_slice);
-            if matches!(
-                info.Action,
-                FILE_ACTION_ADDED | FILE_ACTION_MODIFIED | FILE_ACTION_RENAMED_NEW_NAME
-            ) && is_completed_download_name(&rel)
-            {
-                candidates.push(dir.join(rel));
+            let name_bytes = info.FileNameLength as usize;
+            let name_end = offset
+                .saturating_add(name_field_off)
+                .saturating_add(name_bytes);
+            if name_end <= valid_len && name_bytes >= 2 {
+                let name_len = name_bytes / 2;
+                let name_slice =
+                    unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), name_len) };
+                let rel = String::from_utf16_lossy(name_slice);
+                if matches!(
+                    info.Action,
+                    FILE_ACTION_ADDED | FILE_ACTION_MODIFIED | FILE_ACTION_RENAMED_NEW_NAME
+                ) && is_completed_download_name(&rel)
+                {
+                    candidates.push(dir.join(rel));
+                }
             }
             if info.NextEntryOffset == 0 {
                 break;
             }
-            offset += info.NextEntryOffset as usize;
+            let next_off = offset.saturating_add(info.NextEntryOffset as usize);
+            if next_off <= offset {
+                break;
+            }
+            offset = next_off;
         }
 
         for path in candidates {
@@ -189,8 +198,28 @@ fn run_downloads_watcher(overlay: OverlayHandle<IslandState>) {
             });
         }
     }
-    #[allow(unreachable_code)]
-    unsafe {
-        let _ = CloseHandle(handle);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_bytes, is_completed_download_name};
+
+    #[test]
+    fn skips_partial_and_hidden_download_names() {
+        assert!(!is_completed_download_name(""));
+        assert!(!is_completed_download_name(".hidden"));
+        assert!(!is_completed_download_name("~$doc.docx"));
+        assert!(!is_completed_download_name("archive.zip.crdownload"));
+        assert!(!is_completed_download_name("video.mp4.opdownload"));
+        assert!(!is_completed_download_name("desktop.ini"));
+        assert!(is_completed_download_name("Cove-Setup.exe"));
+    }
+
+    #[test]
+    fn formats_bytes_cleanly() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2.0 KB");
+        assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MB");
+        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.00 GB");
     }
 }

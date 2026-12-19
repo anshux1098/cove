@@ -116,20 +116,11 @@ pub fn friendly_dev_label(exe_name: &str, port: u16) -> String {
 }
 
 pub fn open_port_in_browser(port: u16) {
+    if port == 0 {
+        return;
+    }
     let url = format!("http://127.0.0.1:{port}");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = url;
-    }
+    let _ = crate::win::apps::shell_open_target(&url);
 }
 
 pub fn kill_dev_process(pid: u32) -> Result<(), String> {
@@ -171,7 +162,7 @@ pub fn kill_dev_process(pid: u32) -> Result<(), String> {
 
 pub fn spawn(overlay: OverlayHandle<IslandState>) {
     std::thread::Builder::new()
-        .name("rune-island-ports".into())
+        .name("cove-ports".into())
         .spawn(move || {
             let mut baseline_done = false;
             let mut prev_map: HashMap<(u16, u32), DevPortEntry> = HashMap::new();
@@ -246,9 +237,10 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) {
 pub fn scan_dev_listening_ports() -> Vec<DevPortEntry> {
     #[cfg(windows)]
     {
-        use windows::Win32::Foundation::NO_ERROR;
+        use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
         use windows::Win32::NetworkManagement::IpHelper::{
-            GetExtendedTcpTable, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+            GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+            TCP_TABLE_OWNER_PID_LISTENER,
         };
         use windows::Win32::Networking::WinSock::AF_INET;
 
@@ -266,18 +258,29 @@ pub fn scan_dev_listening_ports() -> Vec<DevPortEntry> {
         if size == 0 {
             return Vec::new();
         }
-        let mut buf = vec![0u8; size as usize + 64];
-        let ret = unsafe {
-            GetExtendedTcpTable(
-                Some(buf.as_mut_ptr().cast()),
-                &mut size,
-                false,
-                AF_INET.0 as u32,
-                TCP_TABLE_OWNER_PID_LISTENER,
-                0,
-            )
-        };
-        if ret != NO_ERROR.0 {
+        let mut buf = vec![0u8; size as usize + 128];
+        let mut ret = ERROR_INSUFFICIENT_BUFFER.0;
+        for _ in 0..3 {
+            let mut buf_size = buf.len() as u32;
+            ret = unsafe {
+                GetExtendedTcpTable(
+                    Some(buf.as_mut_ptr().cast()),
+                    &mut buf_size,
+                    false,
+                    AF_INET.0 as u32,
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if ret == ERROR_INSUFFICIENT_BUFFER.0 {
+                let next_len = (buf_size as usize).max(buf.len()).saturating_add(512);
+                buf.resize(next_len, 0);
+                continue;
+            }
+            size = buf_size;
+            break;
+        }
+        if ret != NO_ERROR.0 || buf.len() < std::mem::size_of::<u32>() {
             return Vec::new();
         }
 
@@ -287,10 +290,13 @@ pub fn scan_dev_listening_ports() -> Vec<DevPortEntry> {
 
         unsafe {
             let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
-            let rows = std::slice::from_raw_parts(
-                table.table.as_ptr(),
-                table.dwNumEntries as usize,
-            );
+            let rows_offset = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
+            let valid_bytes = (size as usize).min(buf.len());
+            let max_rows = valid_bytes
+                .saturating_sub(rows_offset)
+                / std::mem::size_of::<MIB_TCPROW_OWNER_PID>();
+            let row_count = (table.dwNumEntries as usize).min(max_rows);
+            let rows = std::slice::from_raw_parts(table.table.as_ptr(), row_count);
             for row in rows {
                 let port = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
                 let pid = row.dwOwningPid;
@@ -350,5 +356,28 @@ fn query_process_name(pid: u32) -> Option<String> {
         }
         let full = String::from_utf16_lossy(&buf[..len as usize]);
         Some(full.rsplit(['\\', '/']).next().unwrap_or(&full).to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{friendly_dev_label, is_dev_process};
+
+    #[test]
+    fn dev_process_detection_handles_paths_and_casing() {
+        assert!(is_dev_process(r"C:\Program Files\nodejs\NODE.EXE"));
+        assert!(is_dev_process("/usr/bin/python3"));
+        assert!(is_dev_process("vite.exe"));
+        assert!(!is_dev_process(r"C:\Windows\System32\svchost.exe"));
+        assert!(!is_dev_process("csrss.exe"));
+        assert!(!is_dev_process(""));
+    }
+
+    #[test]
+    fn friendly_label_maps_common_ports() {
+        assert_eq!(friendly_dev_label("node.exe", 5173), "Vite · Node");
+        assert_eq!(friendly_dev_label("node.exe", 3000), "Next / Node");
+        assert_eq!(friendly_dev_label("python.exe", 8000), "FastAPI / Python");
+        assert_eq!(friendly_dev_label("cargo.exe", 9999), "Cargo / Rust");
     }
 }

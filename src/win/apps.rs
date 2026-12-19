@@ -55,7 +55,7 @@ fn walk_dir(dir: &Path, depth: usize, out: &mut Vec<AppShortcut>) {
             && let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned())
         {
             let lower = stem.to_ascii_lowercase();
-            if lower.contains("uninstall") || lower.contains("readme") || lower.contains("help") {
+            if is_ignored_shortcut_name(&lower) {
                 continue;
             }
             out.push(AppShortcut { name: stem, path });
@@ -63,18 +63,57 @@ fn walk_dir(dir: &Path, depth: usize, out: &mut Vec<AppShortcut>) {
     }
 }
 
-pub fn launch_shortcut(path: &Path) {
+pub fn is_ignored_shortcut_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("uninstall") || lower.contains("readme") || lower.contains("help")
+}
+
+/// Safely opens a file, folder, `.lnk` shortcut, URL, or `ms-settings:` URI directly
+/// via Win32 `ShellExecuteW` without spawning `cmd.exe` or risking shell metacharacter bugs.
+pub fn shell_open_target(target: &str) -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &path.to_string_lossy()])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        use windows::core::{PCWSTR, w};
+
+        if target.trim().is_empty() {
+            return false;
+        }
+        let wide: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                PCWSTR(wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        (res.0 as isize) > 32
     }
     #[cfg(not(windows))]
     {
-        let _ = path;
+        let _ = target;
+        false
+    }
+}
+
+pub fn launch_shortcut(path: &Path) {
+    let _ = shell_open_target(&path.to_string_lossy());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ignored_shortcut_name;
+
+    #[test]
+    fn filters_uninstall_readme_and_help_shortcuts() {
+        assert!(is_ignored_shortcut_name("Uninstall Cove"));
+        assert!(is_ignored_shortcut_name("README"));
+        assert!(is_ignored_shortcut_name("Git Help"));
+        assert!(!is_ignored_shortcut_name("Visual Studio Code"));
+        assert!(!is_ignored_shortcut_name("Windows Terminal"));
     }
 }

@@ -45,9 +45,10 @@ pub fn view(s: &IslandState) -> El {
                 .hit()
                 .h(20.0)
                 .px(8.0)
-                .radius(10.0)
+                .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
+                .border(1.0, tok.card_border)
                 .center()
                 .on_press(|s: &mut IslandState| {
                     s.pinned_open = false;
@@ -63,9 +64,10 @@ pub fn view(s: &IslandState) -> El {
                 .hit()
                 .h(20.0)
                 .px(8.0)
-                .radius(10.0)
+                .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
+                .border(1.0, tok.card_border)
                 .center()
                 .on_press(|s: &mut IslandState| {
                     s.pinned_open = false;
@@ -110,7 +112,11 @@ fn sub_pill(
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(tok.chip)
+        .hover_fill(if active {
+            tok.accent_primary.alpha(0.26)
+        } else {
+            tok.chip
+        })
         .border(
             1.0,
             if active {

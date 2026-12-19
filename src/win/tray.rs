@@ -39,7 +39,7 @@ impl TrayContext {
 
 pub fn spawn(ctx: TrayContext) {
     std::thread::Builder::new()
-        .name("rune-island-tray".into())
+        .name("cove-tray".into())
         .spawn(move || {
             #[cfg(windows)]
             run_tray_loop(ctx);
@@ -60,26 +60,28 @@ fn run_tray_loop(ctx: TrayContext) {
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-        GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_CHECKED, MF_SEPARATOR,
-        MF_STRING, MF_UNCHECKED, MSG, RegisterClassW, SetForegroundWindow, TPM_BOTTOMALIGN,
-        TPM_LEFTALIGN, TrackPopupMenuEx, TranslateMessage, WM_APP, WM_COMMAND, WM_DESTROY,
-        WM_LBUTTONDBLCLK, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+        DispatchMessageW, GetCursorPos, GetMessageW, IDI_APPLICATION, LoadIconW, MF_CHECKED,
+        MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, PostMessageW, RegisterClassW,
+        SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenuEx, TranslateMessage,
+        WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+        WS_OVERLAPPEDWINDOW,
     };
     use windows::core::PCWSTR;
 
     const WM_TRAY: u32 = WM_APP + 1;
     const WM_CLIPBOARDUPDATE: u32 = 0x031D;
-    const ID_OPEN_SETTINGS: usize = 1001;
-    const ID_TOGGLE_EXPAND: usize = 1002;
-    const ID_TOGGLE_FORM: usize = 1003;
-    const ID_TOGGLE_AUTOHIDE: usize = 1004;
-    const ID_TOGGLE_AUTOSTART: usize = 1005;
-    const ID_QUIT: usize = 1006;
+    const ID_OPEN_COVE: usize = 1001;
+    const ID_OMNIBAR: usize = 1002;
+    const ID_OPEN_SETTINGS: usize = 1003;
+    const ID_OPEN_DATA: usize = 1004;
+    const ID_TOGGLE_FORM: usize = 1005;
+    const ID_TOGGLE_AUTOHIDE: usize = 1006;
+    const ID_TOGGLE_AUTOSTART: usize = 1007;
+    const ID_QUIT: usize = 1008;
 
     thread_local! {
         static TRAY_CTX: RefCell<Option<TrayContext>> = const { RefCell::new(None) };
-        static AUTO_HIDE_CACHE: RefCell<bool> = const { RefCell::new(true) };
     }
 
     TRAY_CTX.with(|c| *c.borrow_mut() = Some(ctx.clone()));
@@ -115,12 +117,14 @@ fn run_tray_loop(ctx: TrayContext) {
                             };
 
                             let autostart = crate::win::startup::is_autostart_enabled();
-                            let autohide = AUTO_HIDE_CACHE.with(|v| *v.borrow());
+                            let autohide = crate::config::AppConfig::load().auto_hide_fullscreen;
 
-                            add(ID_OPEN_SETTINGS, "Open Cove Settings...", None);
-                            add(ID_TOGGLE_EXPAND, "Expand / Collapse Cove", None);
-                            add(ID_TOGGLE_FORM, "Switch Notch / Pill", None);
+                            add(ID_OPEN_COVE, "Open Cove (Alt+Shift+I)", None);
+                            add(ID_OMNIBAR, "Omnibar (Alt+Space)", None);
+                            add(ID_OPEN_SETTINGS, "Open Settings...", None);
+                            add(ID_OPEN_DATA, "Open Data Folder", None);
                             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+                            add(ID_TOGGLE_FORM, "Switch Notch / Pill", None);
                             add(ID_TOGGLE_AUTOHIDE, "Auto-Hide in Fullscreen", Some(autohide));
                             add(ID_TOGGLE_AUTOSTART, "Start with Windows", Some(autostart));
                             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -135,6 +139,7 @@ fn run_tray_loop(ctx: TrayContext) {
                                 hwnd,
                                 None,
                             );
+                            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
                             let _ = DestroyMenu(menu);
                         }
                     }
@@ -145,9 +150,23 @@ fn run_tray_loop(ctx: TrayContext) {
                     TRAY_CTX.with(|c| {
                         if let Some(ctx) = c.borrow().as_ref() {
                             match cmd {
-                                ID_OPEN_SETTINGS => ctx.open_settings(),
-                                ID_TOGGLE_EXPAND => {
+                                ID_OPEN_COVE => {
                                     ctx.overlay.update(|s, _| s.toggle_expand());
+                                }
+                                ID_OMNIBAR => {
+                                    ctx.overlay.update(|s, _| {
+                                        if s.mode == crate::state::IslandMode::Omnibar {
+                                            s.close_omnibar();
+                                        } else {
+                                            s.open_omnibar();
+                                        }
+                                    });
+                                }
+                                ID_OPEN_SETTINGS => ctx.open_settings(),
+                                ID_OPEN_DATA => {
+                                    let dir = crate::config::data_dir();
+                                    let _ = std::fs::create_dir_all(&dir);
+                                    let _ = crate::win::apps::shell_open_target(&dir.to_string_lossy());
                                 }
                                 ID_TOGGLE_FORM => {
                                     ctx.overlay.update(|s, _| s.toggle_form_factor());
@@ -155,9 +174,7 @@ fn run_tray_loop(ctx: TrayContext) {
                                 ID_TOGGLE_AUTOHIDE => {
                                     ctx.overlay.update(|s, _| {
                                         s.auto_hide_fullscreen = !s.auto_hide_fullscreen;
-                                        let next = s.auto_hide_fullscreen;
                                         s.save_config();
-                                        AUTO_HIDE_CACHE.with(|v| *v.borrow_mut() = next);
                                     });
                                 }
                                 ID_TOGGLE_AUTOSTART => {
@@ -205,7 +222,7 @@ fn run_tray_loop(ctx: TrayContext) {
     }
 
     unsafe {
-        let class_name: Vec<u16> = "RuneIslandTrayClass".encode_utf16().chain(Some(0)).collect();
+        let class_name: Vec<u16> = "CoveTrayClass".encode_utf16().chain(Some(0)).collect();
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wnd_proc),
             lpszClassName: PCWSTR(class_name.as_ptr()),
@@ -213,7 +230,7 @@ fn run_tray_loop(ctx: TrayContext) {
         };
         RegisterClassW(&wc);
 
-        let title: Vec<u16> = "RuneIslandTray".encode_utf16().chain(Some(0)).collect();
+        let title: Vec<u16> = "CoveTray".encode_utf16().chain(Some(0)).collect();
         let Ok(hwnd) = CreateWindowExW(
             Default::default(),
             PCWSTR(class_name.as_ptr()),
@@ -249,7 +266,8 @@ fn run_tray_loop(ctx: TrayContext) {
             ..Default::default()
         };
         let tip = "Cove — Ambient Desktop & AI Companion";
-        for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
+        let max_tip = nid.szTip.len().saturating_sub(1);
+        for (dst, src) in nid.szTip.iter_mut().take(max_tip).zip(tip.encode_utf16()) {
             *dst = src;
         }
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);

@@ -20,6 +20,7 @@ pub fn view(s: &IslandState) -> El {
         theme::accent_violet()
     };
 
+    let active_mins = s.timer.total_secs / 60;
     let action_btns = if s.timer_completed_prompt {
         row()
             .gap(6.0)
@@ -28,10 +29,11 @@ pub fn view(s: &IslandState) -> El {
                     .role("button")
                     .label("Mark focus task done")
                     .hit()
-                    .h(28.0)
+                    .h(26.0)
                     .px(12.0)
-                    .radius(14.0)
+                    .radius(13.0)
                     .fill(theme::accent_emerald().alpha(0.92))
+                    .hover_fill(theme::accent_emerald())
                     .center()
                     .on_press(|s: &mut IslandState| {
                         s.focus_task_edit.text.clear();
@@ -46,9 +48,9 @@ pub fn view(s: &IslandState) -> El {
                     .role("button")
                     .label("Add 5 minutes")
                     .hit()
-                    .h(28.0)
+                    .h(26.0)
                     .px(10.0)
-                    .radius(14.0)
+                    .radius(13.0)
                     .fill(tok.chip)
                     .hover_fill(tok.chip_hover)
                     .center()
@@ -67,10 +69,11 @@ pub fn view(s: &IslandState) -> El {
                     .role("button")
                     .label("Start or pause timer")
                     .hit()
-                    .h(28.0)
+                    .h(26.0)
                     .px(14.0)
-                    .radius(14.0)
+                    .radius(13.0)
                     .fill(accent)
+                    .hover_fill(accent.alpha(0.88))
                     .center()
                     .on_press(|s: &mut IslandState| {
                         s.timer_completed_prompt = false;
@@ -79,7 +82,7 @@ pub fn view(s: &IslandState) -> El {
                     .child(
                         text(if s.timer.running { "Pause" } else { "Start" })
                             .font(theme::font_body())
-                            .color(Color::BLACK),
+                            .color(theme::on_fill_ink(accent)),
                     ),
             )
             .child(
@@ -87,9 +90,9 @@ pub fn view(s: &IslandState) -> El {
                     .role("button")
                     .label("Reset timer")
                     .hit()
-                    .h(28.0)
+                    .h(26.0)
                     .px(10.0)
-                    .radius(14.0)
+                    .radius(13.0)
                     .fill(tok.chip)
                     .hover_fill(tok.chip_hover)
                     .center()
@@ -103,14 +106,14 @@ pub fn view(s: &IslandState) -> El {
 
     let mut readout = row()
         .w_full()
-        .px(if tok.cardless { 4.0 } else { 10.0 })
-        .py(if tok.cardless { 4.0 } else { 7.0 })
-        .radius(if tok.dot_matrix_bars { 8.0 } else { 13.0 })
+        .h(40.0)
+        .px(if tok.cardless { 2.0 } else { 10.0 })
+        .radius(if tok.dot_matrix_bars { 8.0 } else { 12.0 })
         .fill(tok.card)
         .items_center()
         .child(
             col()
-                .gap(1.0)
+                .gap(0.0)
                 .child(
                     text(if s.timer_completed_prompt {
                         "Session Finished"
@@ -119,7 +122,7 @@ pub fn view(s: &IslandState) -> El {
                     } else {
                         "Focus Timer"
                     })
-                    .font(theme::font_caption())
+                    .font(theme::font_caption().lh(12.0))
                     .color(accent),
                 )
                 .child(
@@ -135,19 +138,20 @@ pub fn view(s: &IslandState) -> El {
         readout = readout.border(1.0, tok.card_border);
     }
 
-    let bar = theme::metric_bar(436.0, 4.5, progress, accent, &tok);
+    // Exact inner width inside expanded pill: 476.0 - 2*14.0 = 448.0.
+    let bar = theme::metric_bar(448.0, 4.0, progress, accent, &tok);
 
     let presets = row()
         .w_full()
-        .gap(6.0)
-        .child(preset_btn("5m", 5, &tok))
-        .child(preset_btn("15m", 15, &tok))
-        .child(preset_btn("25m", 25, &tok))
-        .child(preset_btn("45m", 45, &tok));
+        .gap(5.0)
+        .child(preset_btn("5m", 5, active_mins == 5, accent, &tok))
+        .child(preset_btn("15m", 15, active_mins == 15, accent, &tok))
+        .child(preset_btn("25m", 25, active_mins == 25, accent, &tok))
+        .child(preset_btn("45m", 45, active_mins == 45, accent, &tok));
 
     let focus_input = row()
         .w_full()
-        .h(24.0)
+        .h(22.0)
         .px(8.0)
         .radius(8.0)
         .fill(if tok.cardless { tok.chip } else { tok.card })
@@ -156,7 +160,7 @@ pub fn view(s: &IslandState) -> El {
         .gap(6.0)
         .child(text("Task").font(theme::font_caption()).color(accent))
         .child(
-            text_input(&s.focus_task_edit, theme::font_caption().lh(18.0))
+            text_input(&s.focus_task_edit, theme::font_caption().lh(16.0))
                 .key("focus-task-input")
                 .label("Top-1 focus task")
                 .single_line()
@@ -171,7 +175,7 @@ pub fn view(s: &IslandState) -> El {
 
     let note_input = row()
         .w_full()
-        .h(26.0)
+        .h(22.0)
         .px(8.0)
         .radius(8.0)
         .fill(if tok.cardless { tok.chip } else { tok.card })
@@ -180,7 +184,7 @@ pub fn view(s: &IslandState) -> El {
         .gap(6.0)
         .child(text("Note").font(theme::font_caption()).color(TEXT_MUTED))
         .child(
-            text_input(&s.scratchpad_edit, theme::font_caption().lh(18.0))
+            text_input(&s.scratchpad_edit, theme::font_caption().lh(16.0))
                 .key("scratchpad-input")
                 .label("Quick local scratchpad")
                 .single_line()
@@ -196,7 +200,7 @@ pub fn view(s: &IslandState) -> El {
     col()
         .w_full()
         .h_full()
-        .gap(6.0)
+        .gap(4.5)
         .child(readout)
         .child(bar)
         .child(presets)
@@ -204,21 +208,32 @@ pub fn view(s: &IslandState) -> El {
         .child(note_input)
 }
 
-fn preset_btn(label: &'static str, minutes: u32, tok: &theme::SurfaceTokens) -> El {
+fn preset_btn(
+    label: &'static str,
+    minutes: u32,
+    active: bool,
+    accent: Color,
+    tok: &theme::SurfaceTokens,
+) -> El {
     el()
         .key(format!("preset-{minutes}"))
         .role("button")
         .label(label)
         .hit()
         .grow(1.0)
-        .h(22.0)
+        .h(20.0)
         .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
-        .fill(tok.chip)
-        .hover_fill(tok.chip_hover)
+        .fill(if active { accent.alpha(0.18) } else { tok.chip })
+        .hover_fill(if active { accent.alpha(0.28) } else { tok.chip_hover })
+        .border(1.0, if active { accent.alpha(0.38) } else { Color::TRANSPARENT })
         .center()
         .on_press(move |s: &mut IslandState| {
             s.timer_completed_prompt = false;
             s.timer.set_preset(minutes);
         })
-        .child(text(label).font(theme::font_caption()).color(TEXT_PRIMARY))
+        .child(
+            text(label)
+                .font(theme::font_caption())
+                .color(if active { accent } else { TEXT_PRIMARY }),
+        )
 }

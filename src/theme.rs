@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::state::AgentActivity;
 
-/// Visual surface skins for Rune Island.
+/// Visual surface skins for Cove.
 /// - `PureVoid`, `PrecisionStudio`, and `DotMatrix` render via Win32 CPU layering (~9 MB RAM).
 /// - `LiquidGlass` uses Rune's real-time GPU `backdrop_blur`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,6 +209,21 @@ pub fn surface_tokens(preset: ThemePreset, is_notch: bool) -> SurfaceTokens {
     }
 }
 
+/// Multiplies a color's existing alpha by `factor` (unlike `Color::alpha`, which replaces it).
+pub fn scale_alpha(c: Color, factor: f32) -> Color {
+    Color { r: c.r, g: c.g, b: c.b, a: (c.a * factor).clamp(0.0, 1.0) }
+}
+
+/// Returns crisp dark ink on bright fills and light ink on dark fills (linear-light luminance).
+pub fn on_fill_ink(fill: Color) -> Color {
+    let lum = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+    if lum >= 0.20 {
+        Color { r: 0.01, g: 0.01, b: 0.015, a: 0.94 }
+    } else {
+        TEXT_PRIMARY
+    }
+}
+
 /// Tactile Linear/Raycast-style beveled keycap pill (`Alt`, `Shift`, `Y`).
 pub fn keycap(label: &'static str, accent: Option<Color>) -> El {
     let border = accent
@@ -314,7 +329,7 @@ pub fn font_body() -> TextStyle { TextStyle::new(11.5, 500.0) }
 pub fn font_caption() -> TextStyle { TextStyle::new(10.0, 550.0) }
 pub fn font_keycap() -> TextStyle { TextStyle::new(9.0, 650.0).features("'tnum' 1") }
 pub fn font_mono() -> TextStyle { TextStyle::new(11.0, 500.0).features("'tnum' 1") }
-pub fn font_timer() -> TextStyle { TextStyle::new(24.0, 700.0).features("'tnum' 1") }
+pub fn font_timer() -> TextStyle { TextStyle::new(22.0, 700.0).features("'tnum' 1").lh(24.0) }
 
 /// Concave top-left ear fillet for the Docked Hardware Notch (`14×14` viewBox).
 pub static ICON_NOTCH_EAR_LEFT: Icon = Icon {
@@ -413,6 +428,12 @@ pub static ICON_VOLUME: Icon = Icon {
     body: r#"<path d="M4 9.5h4l5-4v13l-5-4H4z" fill="currentColor"/><path d="M16.5 9a4.5 4.5 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
 
+pub static ICON_VOLUME_OFF: Icon = Icon {
+    name: "volume-off",
+    view: 24.0,
+    body: r#"<path d="M4 9.5h4l5-4v13l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l4.5 5M21 9.5l-4.5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
+};
+
 pub static ICON_CHECK: Icon = Icon {
     name: "check",
     view: 24.0,
@@ -466,3 +487,34 @@ pub static ICON_CAPSLOCK: Icon = Icon {
     view: 24.0,
     body: r#"<path d="M12 4.5l6.5 6.5h-4v5h-5v-5h-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><line x1="7" y1="19.5" x2="17" y2="19.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_alpha_multiplies_existing_alpha() {
+        let c = Color { r: 1.0, g: 1.0, b: 1.0, a: 0.08 };
+        let scaled = scale_alpha(c, 0.5);
+        assert!((scaled.a - 0.04).abs() < 1e-6);
+        assert_eq!(scale_alpha(c, 20.0).a, 1.0);
+        assert_eq!(scale_alpha(c, -1.0).a, 0.0);
+    }
+
+    #[test]
+    fn on_fill_ink_picks_high_contrast_across_all_slider_fills() {
+        let dark_ink_expected = [
+            Color::WHITE.alpha(0.92),
+            accent_amber(),
+            accent_cyan(),
+            accent_vermilion(),
+        ];
+        for fill in dark_ink_expected {
+            let ink = on_fill_ink(fill);
+            assert!(ink.r < 0.05 && ink.g < 0.05 && ink.b < 0.05, "expected dark ink for {fill:?}, got {ink:?}");
+        }
+        let empty_track = srgb(25, 28, 37, 0.96);
+        let ink = on_fill_ink(empty_track);
+        assert!(ink.r > 0.9 && ink.g > 0.9 && ink.b > 0.9, "expected light ink on dark track, got {ink:?}");
+    }
+}

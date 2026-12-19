@@ -61,7 +61,7 @@ impl MirrorWorker {
         let stop_cam = stop.clone();
 
         std::thread::Builder::new()
-            .name("rune-island-camera".into())
+            .name("cove-camera".into())
             .spawn(move || {
                 #[cfg(windows)]
                 run_camera_loop(px_cam, mir_cam, hf_cam, st_cam, stop_cam);
@@ -76,7 +76,7 @@ impl MirrorWorker {
         let stop_mic = stop.clone();
         let px_mic = pixels.clone();
         std::thread::Builder::new()
-            .name("rune-island-mic-meter".into())
+            .name("cove-mic-meter".into())
             .spawn(move || {
                 #[cfg(windows)]
                 run_mic_meter_loop(mic_val, stop_mic, px_mic);
@@ -110,9 +110,7 @@ fn run_mic_meter_loop(
         CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
 
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+    let co_init_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
 
     let meter: Option<IAudioMeterInformation> = unsafe {
         CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -136,7 +134,9 @@ fn run_mic_meter_loop(
         std::thread::sleep(Duration::from_millis(60));
     }
 
-    unsafe { CoUninitialize() };
+    if co_init_ok {
+        unsafe { CoUninitialize() };
+    }
 }
 
 #[cfg(windows)]
@@ -158,16 +158,19 @@ fn run_camera_loop(
         COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
     };
 
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let co_init_ok = unsafe {
+        let ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         if MFStartup(MF_API_VERSION, MFSTARTUP_NOSOCKET).is_err() {
             if let Ok(mut g) = status.lock() {
                 *g = "Media Foundation unavailable".into();
             }
-            CoUninitialize();
+            if ok {
+                CoUninitialize();
+            }
             return;
         }
-    }
+        ok
+    };
 
     let capture_res: Result<(), String> = (|| unsafe {
         let mut enum_attrs: Option<IMFAttributes> = None;
@@ -188,8 +191,14 @@ fn run_camera_loop(
             return Err("No camera detected on this PC".into());
         }
 
-        let devices = std::slice::from_raw_parts(devices_ptr, count as usize);
-        let first_activate = devices[0].clone();
+        let mut first_activate = None;
+        for i in 0..count as usize {
+            let item = std::ptr::read(devices_ptr.add(i));
+            if i == 0 {
+                first_activate = item;
+            }
+            // Any remaining `IMFActivate` items drop cleanly here so zero COM refs leak.
+        }
         CoTaskMemFree(Some(devices_ptr.cast()));
 
         let activate = first_activate.ok_or("Camera handle unavailable")?;
@@ -297,6 +306,8 @@ fn run_camera_loop(
 
     unsafe {
         let _ = MFShutdown();
-        CoUninitialize();
+        if co_init_ok {
+            CoUninitialize();
+        }
     }
 }

@@ -299,7 +299,7 @@ fn quick_menu_view(s: &IslandState) -> El {
         FormFactor::FloatingPill => "Pill",
     };
     let mon_label = match s.monitor_policy {
-        crate::state::MonitorPolicy::FollowActive => "Active",
+        crate::state::MonitorPolicy::FollowActive => "Follow",
         crate::state::MonitorPolicy::PrimaryOnly => "Primary",
     };
     let vol_pct = if s.system.muted {
@@ -313,13 +313,18 @@ fn quick_menu_view(s: &IslandState) -> El {
         theme::accent_emerald()
     };
     let dnd_on = s.dnd_effective();
+    let v_sep = || {
+        el().w(1.0)
+            .h(16.0)
+            .fill(theme::scale_alpha(tok.divider, 1.35))
+    };
 
     row()
         .key("quick-menu-bar")
         .w_full()
         .h_full()
-        .px(10.0)
-        .gap(5.0)
+        .px(9.0)
+        .gap(4.0)
         .items_center()
         .child(
             el()
@@ -327,12 +332,11 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Switch Notch or Pill form factor")
                 .hit()
-                .h(28.0)
+                .h(26.0)
                 .px(8.0)
-                .radius(14.0)
-                .fill(theme::accent_violet().alpha(0.22))
-                .hover_fill(theme::accent_violet().alpha(0.32))
-                .border(1.0, theme::accent_violet().alpha(0.4))
+                .radius(13.0)
+                .fill(tok.chip)
+                .hover_fill(tok.chip_hover)
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_form_factor())
                 .child(text(form_label).font(theme::font_caption()).color(TEXT_PRIMARY)),
@@ -343,9 +347,9 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Cycle top-edge alignment")
                 .hit()
-                .h(28.0)
-                .px(8.0)
-                .radius(14.0)
+                .h(26.0)
+                .px(7.5)
+                .radius(13.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
                 .center()
@@ -362,14 +366,24 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Cycle surface theme")
                 .hit()
-                .h(28.0)
-                .px(8.0)
-                .radius(14.0)
+                .h(26.0)
+                .px(7.5)
+                .radius(13.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
                 .center()
                 .on_press(|s: &mut IslandState| s.cycle_theme())
-                .child(text(s.theme.label()).font(theme::font_caption()).color(TEXT_PRIMARY)),
+                .child(
+                    row()
+                        .gap(4.5)
+                        .items_center()
+                        .child(el().size(5.0, 5.0).radius(2.5).fill(tok.accent_primary))
+                        .child(
+                            text(s.theme.label())
+                                .font(theme::font_caption())
+                                .color(TEXT_PRIMARY),
+                        ),
+                ),
         )
         .child(
             el()
@@ -377,23 +391,26 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Toggle monitor tracking policy")
                 .hit()
-                .h(28.0)
-                .px(8.0)
-                .radius(14.0)
+                .h(26.0)
+                .px(7.5)
+                .radius(13.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_monitor_policy())
                 .child(text(mon_label).font(theme::font_caption()).color(TEXT_SECONDARY)),
         )
+        .child(spacer())
+        .child(v_sep())
+        .child(spacer())
         .child(
             el()
                 .key("qm-mic")
                 .role("button")
                 .label("Toggle microphone mute")
                 .hit()
-                .size(28.0, 28.0)
-                .radius(14.0)
+                .size(26.0, 26.0)
+                .radius(13.0)
                 .fill(mic_color.alpha(0.18))
                 .hover_fill(mic_color.alpha(0.28))
                 .center()
@@ -405,17 +422,17 @@ fn quick_menu_view(s: &IslandState) -> El {
                         } else {
                             &theme::ICON_MIC
                         },
-                        13.0,
+                        12.5,
                     )
                     .color(mic_color),
                 ),
         )
         .child(
             row()
-                .h(28.0)
-                .px(5.0)
-                .gap(4.0)
-                .radius(14.0)
+                .h(26.0)
+                .px(4.0)
+                .gap(2.0)
+                .radius(13.0)
                 .fill(tok.chip)
                 .items_center()
                 .child(
@@ -424,17 +441,24 @@ fn quick_menu_view(s: &IslandState) -> El {
                         .role("button")
                         .label("Volume down")
                         .hit()
-                        .size(20.0, 20.0)
-                        .radius(10.0)
-                        .fill(tok.chip_hover)
+                        .size(19.0, 19.0)
+                        .radius(9.5)
+                        .fill(Color { r: 1.0, g: 1.0, b: 1.0, a: 0.08 })
+                        .hover_fill(Color { r: 1.0, g: 1.0, b: 1.0, a: 0.22 })
                         .center()
                         .on_press(|s: &mut IslandState| s.send_volume(VolumeCommand::Step(-10)))
                         .child(text("−").font(theme::font_caption()).color(TEXT_PRIMARY)),
                 )
                 .child(
-                    text(format!("{vol_pct}%"))
-                        .font(theme::font_mono())
-                        .color(tok.accent_primary),
+                    el().w(34.0).center().child(
+                        text(format!("{vol_pct}%"))
+                            .font(theme::font_mono())
+                            .color(if s.system.muted {
+                                theme::accent_rose()
+                            } else {
+                                tok.accent_primary
+                            }),
+                    ),
                 )
                 .child(
                     el()
@@ -442,14 +466,17 @@ fn quick_menu_view(s: &IslandState) -> El {
                         .role("button")
                         .label("Volume up")
                         .hit()
-                        .size(20.0, 20.0)
-                        .radius(10.0)
-                        .fill(tok.chip_hover)
+                        .size(19.0, 19.0)
+                        .radius(9.5)
+                        .fill(Color { r: 1.0, g: 1.0, b: 1.0, a: 0.08 })
+                        .hover_fill(Color { r: 1.0, g: 1.0, b: 1.0, a: 0.22 })
                         .center()
                         .on_press(|s: &mut IslandState| s.send_volume(VolumeCommand::Step(10)))
                         .child(text("+").font(theme::font_caption()).color(TEXT_PRIMARY)),
                 ),
         )
+        .child(spacer())
+        .child(v_sep())
         .child(spacer())
         .child(
             el()
@@ -457,25 +484,39 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Toggle Do Not Disturb")
                 .hit()
-                .h(28.0)
+                .h(26.0)
                 .px(7.5)
-                .radius(14.0)
+                .radius(13.0)
                 .fill(if dnd_on {
                     theme::accent_amber().alpha(0.22)
                 } else {
                     tok.chip
                 })
-                .hover_fill(tok.chip_hover)
+                .hover_fill(if dnd_on {
+                    theme::accent_amber().alpha(0.32)
+                } else {
+                    tok.chip_hover
+                })
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_dnd())
                 .child(
-                    text(if dnd_on { "DND" } else { "Alert" })
-                        .font(theme::font_caption())
-                        .color(if dnd_on {
+                    row()
+                        .gap(4.0)
+                        .items_center()
+                        .child(icon(&theme::ICON_MOON, 10.0).color(if dnd_on {
                             theme::accent_amber()
                         } else {
-                            TEXT_SECONDARY
-                        }),
+                            TEXT_MUTED
+                        }))
+                        .child(
+                            text("DND")
+                                .font(theme::font_caption())
+                                .color(if dnd_on {
+                                    theme::accent_amber()
+                                } else {
+                                    TEXT_SECONDARY
+                                }),
+                        ),
                 ),
         )
         .child(
@@ -484,9 +525,9 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Open Pre-Call Webcam Mirror")
                 .hit()
-                .h(28.0)
+                .h(26.0)
                 .px(7.5)
-                .radius(14.0)
+                .radius(13.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
                 .center()
@@ -502,9 +543,9 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Open Settings window")
                 .hit()
-                .h(28.0)
-                .px(8.0)
-                .radius(14.0)
+                .h(26.0)
+                .px(7.5)
+                .radius(13.0)
                 .fill(tok.chip)
                 .hover_fill(tok.chip_hover)
                 .center()
@@ -517,9 +558,9 @@ fn quick_menu_view(s: &IslandState) -> El {
                 .role("button")
                 .label("Quit Cove")
                 .hit()
-                .h(28.0)
-                .px(8.0)
-                .radius(14.0)
+                .h(26.0)
+                .px(7.5)
+                .radius(13.0)
                 .fill(theme::accent_rose().alpha(0.18))
                 .hover_fill(theme::accent_rose().alpha(0.28))
                 .center()
@@ -529,7 +570,7 @@ fn quick_menu_view(s: &IslandState) -> El {
 }
 
 /// Concept A — "Cove Horizon":
-/// 1. Calm Whisper Top Bar (`THU 10 DEC · 24° Clear` on left; quiet `DND`, `Pin`, `×` on right)
+/// 1. Calm Whisper Top Bar (`SAT 19 DEC · 24° Clear` on left; quiet `DND`, `Pin`, `×` on right)
 /// 2. Focused Room Body (`Now`, `Dev`, `Drop`, `Control`)
 /// 3. Centered Floating Spatial Pill Dock (`[● Now   Dev   Drop   Control]`)
 fn expanded_view(s: &IslandState) -> El {
@@ -586,7 +627,7 @@ fn expanded_view(s: &IslandState) -> El {
                 .label("Toggle Do Not Disturb")
                 .hit()
                 .h(20.0)
-                .px(7.0)
+                .px(7.5)
                 .radius(10.0)
                 .fill(if s.dnd_effective() {
                     theme::accent_amber().alpha(0.20)
@@ -597,13 +638,23 @@ fn expanded_view(s: &IslandState) -> El {
                 .center()
                 .on_press(|s: &mut IslandState| s.toggle_dnd())
                 .child(
-                    text(if s.dnd_effective() { "DND" } else { "Quiet" })
-                        .font(theme::font_caption())
-                        .color(if s.dnd_effective() {
+                    row()
+                        .gap(4.0)
+                        .items_center()
+                        .child(icon(&theme::ICON_MOON, 9.5).color(if s.dnd_effective() {
                             theme::accent_amber()
                         } else {
                             TEXT_MUTED
-                        }),
+                        }))
+                        .child(
+                            text("DND")
+                                .font(theme::font_caption())
+                                .color(if s.dnd_effective() {
+                                    theme::accent_amber()
+                                } else {
+                                    TEXT_MUTED
+                                }),
+                        ),
                 ),
         )
         .child(
@@ -651,12 +702,7 @@ fn expanded_view(s: &IslandState) -> El {
         .h_full()
         .pb(8.0)
         .child(header)
-        .child(el().w_full().h(1.0).fill(Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 0.06,
-        }))
+        .child(el().w_full().h(1.0).fill(tok.divider))
         .child(el().w_full().grow(1.0).px(14.0).pt(7.0).pb(4.0).child(body))
         .child(
             row()
@@ -693,7 +739,14 @@ fn spatial_dock(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         } else {
             tok.card
         })
-        .border(1.0, tok.card_border)
+        .border(
+            1.0,
+            if tok.cardless {
+                Color { r: 1.0, g: 1.0, b: 1.0, a: 0.08 }
+            } else {
+                tok.card_border
+            },
+        )
         .items_center();
 
     for room in Room::ALL {

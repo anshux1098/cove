@@ -40,7 +40,17 @@ pub fn view(s: &IslandState) -> El {
             DevSection::Ports,
             &tok,
         ))
-        .child(spacer());
+        .child(spacer())
+        .child(match s.dev_sub {
+            DevSection::Ports => text(if port_count == 0 {
+                "localhost · idle"
+            } else {
+                "localhost · live"
+            })
+            .font(theme::font_caption())
+            .color(TEXT_MUTED),
+            DevSection::Agents => el().size(0.0, 0.0),
+        });
 
     let content = match s.dev_sub {
         DevSection::Agents => agent::view(s),
@@ -75,7 +85,11 @@ fn sub_pill(
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(tok.chip)
+        .hover_fill(if active {
+            tok.accent_primary.alpha(0.26)
+        } else {
+            tok.chip
+        })
         .border(
             1.0,
             if active {

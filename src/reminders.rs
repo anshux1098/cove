@@ -72,9 +72,10 @@ pub fn local_hms() -> (u32, u32, u32) {
 }
 
 /// Parses natural-language micro-reminders with zero external dependencies:
-/// - `"review PR in 20m"` / `"tea in 5 min"` / `"deploy in 2h"` / `"stretch in 30s"`
-/// - `"call mom 6pm"` / `"standup 9:30am"` / `"sync 14:30"`
-/// - `"dentist tomorrow 9:30"` / `"report tomorrow 10am"`
+/// - `"review PR in 20m"` / `"tea in 5 min"` / `"deploy in 1 hour"` / `"stretch in 30s"`
+/// - `"call mom 6pm"` / `"call mom at 5:30pm"` / `"standup 9:30am"` / `"sync 14:30"`
+/// - `"lunch noon"` / `"backup midnight"` / `"call mom 12pm"` / `"alarm 12am"`
+/// - `"dentist tomorrow 9:30"` / `"report tomorrow at 10am"` / `"check build tomorrow noon"`
 pub fn parse_reminder(input: &str) -> Option<ParsedReminder> {
     parse_reminder_at(input, now_unix_secs(), local_hms())
 }
@@ -101,14 +102,22 @@ pub fn parse_reminder_at(input: &str, now_unix: u64, hms: (u32, u32, u32)) -> Op
         }
     }
 
-    // Pattern 2: "... [tomorrow] <time>" (e.g. "call mom 6pm", "dentist tomorrow 9:30")
-    let last = words[words.len() - 1];
+    // Pattern 2: "... [tomorrow] [at] <time|noon|midnight>"
+    let last = words[words.len() - 1].trim_end_matches(|c| c == '.' || c == ',' || c == '!');
     if let Some((hour, minute)) = parse_clock_token(last) {
-        let is_tomorrow = words.len() >= 3 && words[words.len() - 2].eq_ignore_ascii_case("tomorrow");
-        let drop_n = if is_tomorrow { 2 } else { 1 };
-        let title_words = &words[..words.len() - drop_n];
+        let mut cut = words.len() - 1;
+        // Strip optional "at" directly before the time token ("call mom at 5:30pm")
+        if cut >= 1 && words[cut - 1].eq_ignore_ascii_case("at") {
+            cut -= 1;
+        }
+        // Check for optional "tomorrow" before time or before "at <time>"
+        let is_tomorrow = cut >= 1 && words[cut - 1].eq_ignore_ascii_case("tomorrow");
+        if is_tomorrow {
+            cut -= 1;
+        }
+        let title_words = &words[..cut];
         let mut title = clean_reminder_text(&title_words.join(" "));
-        // Strip trailing "at" ("call mom at 6pm" -> "call mom")
+        // Guard against stray trailing "at" after stripping tomorrow ("call mom at tomorrow 5pm")
         if title.to_ascii_lowercase().ends_with(" at") {
             let new_len = title.len() - 3;
             title.truncate(new_len);
@@ -197,6 +206,12 @@ fn parse_compact_duration(tok: &str) -> Option<(u64, String)> {
 
 fn parse_clock_token(tok: &str) -> Option<(u32, u32)> {
     let lower = tok.to_ascii_lowercase();
+    if lower == "noon" {
+        return Some((12, 0));
+    }
+    if lower == "midnight" {
+        return Some((0, 0));
+    }
     let (core, am_pm) = if let Some(s) = lower.strip_suffix("am") {
         (s, Some(false))
     } else if let Some(s) = lower.strip_suffix("pm") {
@@ -206,6 +221,9 @@ fn parse_clock_token(tok: &str) -> Option<(u32, u32)> {
     };
 
     let (h_raw, m_raw) = if let Some((h, m)) = core.split_once(':') {
+        if m.len() != 2 {
+            return None;
+        }
         (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)
     } else {
         // Bare numbers like "6" require am/pm so "fix bug 2" doesn't parse as a reminder.
@@ -237,4 +255,60 @@ fn parse_clock_token(tok: &str) -> Option<(u32, u32)> {
         }
     };
     Some((hour, m_raw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_noon_midnight_and_12h_edges() {
+        let now = 1_700_000_000;
+        let noon_rem = parse_reminder_at("lunch noon", now, (10, 0, 0)).unwrap();
+        assert_eq!(noon_rem.text, "lunch");
+        assert_eq!(noon_rem.when_label, "Today at 12:00");
+        assert_eq!(noon_rem.due_unix_secs, now + 7200);
+
+        let mid_rem = parse_reminder_at("backup at midnight", now, (22, 0, 0)).unwrap();
+        assert_eq!(mid_rem.text, "backup");
+        assert_eq!(mid_rem.when_label, "Tomorrow at 00:00");
+        assert_eq!(mid_rem.due_unix_secs, now + 7200);
+
+        let twelve_pm = parse_reminder_at("standup 12pm", now, (9, 0, 0)).unwrap();
+        assert_eq!(twelve_pm.text, "standup");
+        assert_eq!(twelve_pm.when_label, "Today at 12:00");
+
+        let twelve_am = parse_reminder_at("cron 12am", now, (23, 0, 0)).unwrap();
+        assert_eq!(twelve_am.text, "cron");
+        assert_eq!(twelve_am.when_label, "Tomorrow at 00:00");
+    }
+
+    #[test]
+    fn parses_relative_and_tomorrow_at_times() {
+        let now = 1_700_000_000;
+        let one_hr = parse_reminder_at("stretch in 1 hour", now, (10, 0, 0)).unwrap();
+        assert_eq!(one_hr.text, "stretch");
+        assert_eq!(one_hr.when_label, "In 1h");
+        assert_eq!(one_hr.due_unix_secs, now + 3600);
+
+        let at_half = parse_reminder_at("call mom at 5:30pm", now, (14, 0, 0)).unwrap();
+        assert_eq!(at_half.text, "call mom");
+        assert_eq!(at_half.when_label, "Today at 17:30");
+
+        let tmr_at = parse_reminder_at("dentist tomorrow at 5:30pm.", now, (19, 0, 0)).unwrap();
+        assert_eq!(tmr_at.text, "dentist");
+        assert_eq!(tmr_at.when_label, "Tomorrow at 17:30");
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_invalid_inputs() {
+        let now = 1_700_000_000;
+        assert!(parse_reminder_at("fix bug 2", now, (10, 0, 0)).is_none());
+        assert!(parse_reminder_at("noon", now, (10, 0, 0)).is_none());
+        assert!(parse_reminder_at("midnight", now, (10, 0, 0)).is_none());
+        assert!(parse_reminder_at("tea in 0m", now, (10, 0, 0)).is_none());
+        assert!(parse_reminder_at("call at 25:00", now, (10, 0, 0)).is_none());
+        assert!(parse_reminder_at("call 9:5", now, (10, 0, 0)).is_none());
+        assert!(parse_reminder_at("at 5:30pm", now, (10, 0, 0)).is_none());
+    }
 }

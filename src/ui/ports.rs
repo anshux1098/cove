@@ -8,57 +8,25 @@ pub fn view(s: &IslandState) -> El {
     let tok = theme::surface_tokens(s.theme, s.form_factor == FormFactor::DockedNotch);
     let accent = tok.accent_primary;
 
-    let header = row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .child(el().size(6.5, 6.5).radius(3.25).fill(if s.dev_ports.is_empty() {
-            TEXT_MUTED
-        } else {
-            theme::accent_emerald()
-        }))
-        .child(
-            text(if s.dev_ports.is_empty() {
-                "DEV SERVERS · IDLE".to_owned()
-            } else {
-                format!("DEV SERVERS · {} LIVE", s.dev_ports.len())
-            })
-            .font(theme::font_caption())
-            .color(TEXT_SECONDARY),
-        )
-        .child(spacer())
-        .child(
-            text("localhost")
-                .font(theme::font_mono())
-                .color(TEXT_MUTED),
-        );
-
     if s.dev_ports.is_empty() {
         return col()
             .w_full()
             .h_full()
-            .gap(8.0)
-            .child(header)
+            .center()
+            .gap(5.0)
             .child(
-                col()
-                    .w_full()
-                    .grow(1.0)
-                    .center()
-                    .gap(5.0)
-                    .child(
-                        text("No local dev servers running")
-                            .font(theme::font_title())
-                            .color(TEXT_PRIMARY),
-                    )
-                    .child(
-                        text("Start node, bun, python, cargo, or go — 1-click popups will appear")
-                            .font(theme::font_caption())
-                            .color(TEXT_MUTED),
-                    ),
+                text("No dev servers running")
+                    .font(theme::font_title())
+                    .color(TEXT_PRIMARY),
+            )
+            .child(
+                text("Start Vite, Next, Python, Cargo, or Go — live ports appear here")
+                    .font(theme::font_caption())
+                    .color(TEXT_MUTED),
             );
     }
 
-    let mut list = col().w_full().gap(if tok.cardless { 1.0 } else { 5.0 });
+    let mut list = col().w_full().gap(if tok.cardless { 2.0 } else { 5.0 });
     for (idx, srv) in s.dev_ports.iter().take(4).enumerate() {
         if tok.cardless && idx > 0 {
             list = list.child(el().w_full().h(1.0).fill(tok.divider));
@@ -71,14 +39,26 @@ pub fn view(s: &IslandState) -> El {
         let mut r = row()
             .key(format!("port-row-{idx}"))
             .w_full()
-            .h(32.0)
-            .px(if tok.cardless { 4.0 } else { 10.0 })
-            .gap(8.0)
+            .h(30.0)
+            .px(if tok.cardless { 5.0 } else { 10.0 })
+            .gap(7.0)
             .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
-            .fill(tok.card)
-            .hover_fill(tok.card_hover)
+            .fill(if armed {
+                theme::accent_rose().alpha(0.09)
+            } else {
+                tok.card
+            })
+            .hover_fill(if armed {
+                theme::accent_rose().alpha(0.14)
+            } else {
+                tok.card_hover
+            })
             .items_center()
-            .child(el().size(6.0, 6.0).radius(3.0).fill(theme::accent_emerald()))
+            .child(el().size(6.0, 6.0).radius(3.0).fill(if armed {
+                theme::accent_rose()
+            } else {
+                theme::accent_emerald()
+            }))
             .child(
                 el().w(48.0)
                     .clip_rounded(0.0)
@@ -93,7 +73,7 @@ pub fn view(s: &IslandState) -> El {
                 ),
             )
             .child(
-                el().w(30.0).clip_rounded(0.0).child(
+                el().w(32.0).clip_rounded(0.0).child(
                     text(srv.uptime_label())
                         .font(theme::font_mono())
                         .color(TEXT_MUTED),
@@ -103,11 +83,11 @@ pub fn view(s: &IslandState) -> El {
                 el()
                     .key(format!("port-open-{idx}"))
                     .role("button")
-                    .label("Open in browser")
+                    .label(format!("Open localhost:{port} in browser"))
                     .hit()
                     .h(20.0)
                     .px(7.5)
-                    .radius(10.0)
+                    .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
                     .fill(accent.alpha(0.18))
                     .hover_fill(accent.alpha(0.30))
                     .center()
@@ -118,11 +98,11 @@ pub fn view(s: &IslandState) -> El {
                 el()
                     .key(format!("port-copy-{idx}"))
                     .role("button")
-                    .label("Copy localhost URL")
+                    .label(format!("Copy http://127.0.0.1:{port}"))
                     .hit()
                     .h(20.0)
                     .px(6.5)
-                    .radius(10.0)
+                    .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
                     .fill(tok.chip)
                     .hover_fill(tok.chip_hover)
                     .center()
@@ -140,22 +120,23 @@ pub fn view(s: &IslandState) -> El {
             .child(if armed {
                 el().key(format!("port-kill-{idx}"))
                     .role("button")
-                    .label("Confirm terminate process")
+                    .label(format!("Confirm stop server on :{port}"))
                     .hit()
                     .h(20.0)
                     .px(8.0)
-                    .radius(10.0)
+                    .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
                     .fill(theme::accent_rose().alpha(0.92))
+                    .hover_fill(theme::accent_rose())
                     .center()
                     .on_press(move |s: &mut IslandState| s.request_kill_port(pid, port))
                     .child(text("Sure?").font(theme::font_caption()).color(Color::BLACK))
             } else {
                 el().key(format!("port-kill-{idx}"))
                     .role("button")
-                    .label("Kill server process")
+                    .label(format!("Stop server on :{port}"))
                     .hit()
                     .size(20.0, 20.0)
-                    .radius(10.0)
+                    .radius(if tok.dot_matrix_bars { 6.0 } else { 10.0 })
                     .fill(theme::accent_rose().alpha(0.15))
                     .hover_fill(theme::accent_rose().alpha(0.30))
                     .center()
@@ -163,16 +144,28 @@ pub fn view(s: &IslandState) -> El {
                     .child(icon(&theme::ICON_CLOSE, 9.5).color(theme::accent_rose()))
             });
 
-        if !tok.cardless {
+        if armed {
+            r = r.border(1.0, theme::accent_rose().alpha(0.45));
+        } else if !tok.cardless {
             r = r.border(1.0, tok.card_border);
         }
         list = list.child(r);
     }
 
-    col()
-        .w_full()
-        .h_full()
-        .gap(8.0)
-        .child(header)
-        .child(list)
+    let mut out = col().w_full().h_full().gap(5.0).child(list);
+    if s.dev_ports.len() > 4 {
+        let extra = s.dev_ports.len() - 4;
+        out = out.child(
+            row()
+                .w_full()
+                .px(4.0)
+                .child(spacer())
+                .child(
+                    text(format!("+{extra} more listening"))
+                        .font(theme::font_caption())
+                        .color(TEXT_MUTED),
+                ),
+        );
+    }
+    out
 }

@@ -12,6 +12,11 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
             } else {
                 tok.accent_primary
             };
+            let glyph = if muted || percent == 0 {
+                &theme::ICON_VOLUME_OFF
+            } else {
+                &theme::ICON_VOLUME
+            };
             let track_w = if is_peek { 132.0 } else { 84.0 };
             let ratio = if muted { 0.0 } else { percent as f32 / 100.0 };
 
@@ -28,7 +33,7 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                         .radius(11.0)
                         .fill(color.alpha(0.16))
                         .center()
-                        .child(icon(&theme::ICON_VOLUME, 13.0).color(color)),
+                        .child(icon(glyph, 13.0).color(color)),
                 )
                 .child(
                     text(if muted { "Muted" } else { "Volume" })
@@ -38,9 +43,11 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                 .child(spacer())
                 .child(theme::metric_bar(track_w, 5.0, ratio, color, tok))
                 .child(
-                    text(format!("{percent}%"))
-                        .font(theme::font_mono())
-                        .color(color),
+                    el().w(34.0).items_end().child(
+                        text(format!("{percent}%"))
+                            .font(theme::font_mono())
+                            .color(color),
+                    ),
                 )
         }
         HardwareOsdKind::Brightness { percent } => {
@@ -71,9 +78,11 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                 .child(spacer())
                 .child(theme::metric_bar(track_w, 5.0, ratio, color, tok))
                 .child(
-                    text(format!("{percent}%"))
-                        .font(theme::font_mono())
-                        .color(color),
+                    el().w(34.0).items_end().child(
+                        text(format!("{percent}%"))
+                            .font(theme::font_mono())
+                            .color(color),
+                    ),
                 )
         }
         HardwareOsdKind::CapsLock { enabled } => {
@@ -106,6 +115,7 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                         .px(8.0)
                         .radius(9.0)
                         .fill(color.alpha(0.16))
+                        .border(1.0, color.alpha(0.28))
                         .center()
                         .child(
                             text(state_label)
@@ -144,6 +154,7 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                         .px(8.0)
                         .radius(9.0)
                         .fill(color.alpha(0.16))
+                        .border(1.0, color.alpha(0.28))
                         .center()
                         .child(
                             text(if muted { "OFF" } else { "ON" })
@@ -167,7 +178,7 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
             };
             let pct_label = percent.map(|p| format!("{p}%")).unwrap_or_else(|| "AC".into());
 
-            row()
+            let mut r = row()
                 .key("hud-power")
                 .w_full()
                 .h_full()
@@ -188,12 +199,15 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                     text(pct_label)
                         .font(theme::font_mono())
                         .color(if charging { color } else { Color::WHITE.alpha(0.85) }),
-                )
-                .child(
-                    text(if charging { "Charging" } else { "" })
+                );
+            if charging {
+                r = r.child(
+                    text("Charging")
                         .font(theme::font_caption())
                         .color(TEXT_SECONDARY),
-                )
+                );
+            }
+            r
         }
     }
 }

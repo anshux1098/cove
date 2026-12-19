@@ -1,24 +1,27 @@
 use std::path::PathBuf;
 
 /// Returns true when the clipboard carries a Windows privacy/password-manager exclusion marker
-/// (`ExcludeClipboardContentFromMonitorProcessing` or `CanIncludeInClipboardHistory == 0`).
+/// (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or
+/// `CanIncludeInClipboardHistory == 0`).
 #[cfg(windows)]
 fn is_clipboard_excluded() -> bool {
     use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::System::DataExchange::{
         GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
     };
-    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows::core::PCWSTR;
 
     unsafe {
-        let excl_name: Vec<u16> = "ExcludeClipboardContentFromMonitorProcessing"
-            .encode_utf16()
-            .chain(Some(0))
-            .collect();
-        let excl_fmt = RegisterClipboardFormatW(PCWSTR(excl_name.as_ptr()));
-        if excl_fmt != 0 && IsClipboardFormatAvailable(excl_fmt).is_ok() {
-            return true;
+        for name in [
+            "ExcludeClipboardContentFromMonitorProcessing",
+            "Clipboard Viewer Ignore",
+        ] {
+            let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+            let fmt = RegisterClipboardFormatW(PCWSTR(wide.as_ptr()));
+            if fmt != 0 && IsClipboardFormatAvailable(fmt).is_ok() {
+                return true;
+            }
         }
 
         let hist_name: Vec<u16> = "CanIncludeInClipboardHistory"
@@ -29,12 +32,14 @@ fn is_clipboard_excluded() -> bool {
         if hist_fmt != 0 && IsClipboardFormatAvailable(hist_fmt).is_ok() {
             if let Ok(handle) = GetClipboardData(hist_fmt) {
                 let hglobal = HGLOBAL(handle.0);
-                let ptr = GlobalLock(hglobal) as *const u32;
-                if !ptr.is_null() {
-                    let allow = *ptr;
-                    let _ = GlobalUnlock(hglobal);
-                    if allow == 0 {
-                        return true;
+                if GlobalSize(hglobal) >= std::mem::size_of::<u32>() {
+                    let ptr = GlobalLock(hglobal) as *const u32;
+                    if !ptr.is_null() {
+                        let allow = std::ptr::read_unaligned(ptr);
+                        let _ = GlobalUnlock(hglobal);
+                        if allow == 0 {
+                            return true;
+                        }
                     }
                 }
             }
@@ -51,7 +56,7 @@ pub fn read_unicode_text() -> Option<String> {
     use windows::Win32::System::DataExchange::{
         CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     };
-    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
     const CF_UNICODETEXT: u32 = 13;
 
@@ -68,12 +73,16 @@ pub fn read_unicode_text() -> Option<String> {
             }
             let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
             let hglobal = HGLOBAL(handle.0);
+            let max_u16 = (GlobalSize(hglobal) / 2).min(16_384);
+            if max_u16 == 0 {
+                return None;
+            }
             let ptr = GlobalLock(hglobal) as *const u16;
             if ptr.is_null() {
                 return None;
             }
             let mut len = 0usize;
-            while len < 16_384 && *ptr.add(len) != 0 {
+            while len < max_u16 && *ptr.add(len) != 0 {
                 len += 1;
             }
             let slice = std::slice::from_raw_parts(ptr, len);
@@ -87,7 +96,7 @@ pub fn read_unicode_text() -> Option<String> {
 }
 
 /// Reads a screenshot / bitmap (`CF_DIB`) from the Windows clipboard (e.g. `Win+Shift+S`),
-/// saves it as a local PNG inside `%APPDATA%\RuneIsland\captures`, and returns its path.
+/// saves it as a local PNG inside Cove's `captures` folder, and returns its path.
 #[cfg(windows)]
 pub fn read_clipboard_image_png() -> Option<PathBuf> {
     use windows::Win32::Foundation::HGLOBAL;
@@ -150,6 +159,13 @@ fn decode_dib_rgba(raw: &[u8]) -> Option<image::RgbaImage> {
         return None;
     }
     let hdr: BITMAPINFOHEADER = unsafe { std::ptr::read_unaligned(raw.as_ptr().cast()) };
+    if (hdr.biSize as usize) < hdr_size {
+        return None;
+    }
+    // Only decode uncompressed BI_RGB (0) or BI_BITFIELDS (3) bitmaps
+    if hdr.biCompression != 0 && hdr.biCompression != 3 {
+        return None;
+    }
     let w = hdr.biWidth.unsigned_abs();
     let h = hdr.biHeight.unsigned_abs();
     let top_down = hdr.biHeight < 0;
@@ -159,19 +175,18 @@ fn decode_dib_rgba(raw: &[u8]) -> Option<image::RgbaImage> {
     }
 
     let mut offset = hdr.biSize as usize;
-    if hdr.biCompression == 3 && raw.len() >= offset + 12 {
+    if hdr.biCompression == 3 && (hdr.biSize as usize) == hdr_size {
         // BI_BITFIELDS has 3 DWORD masks after BITMAPINFOHEADER when biSize == 40
-        if hdr.biSize as usize == hdr_size {
-            offset += 12;
-        }
+        offset = offset.checked_add(12)?;
     }
     if offset >= raw.len() {
         return None;
     }
 
     let bytes_per_px = (bpp / 8) as usize;
-    let stride = ((w as usize * bpp as usize + 31) / 32) * 4;
-    let needed = offset + stride * h as usize;
+    let row_bits = (w as usize).checked_mul(bpp as usize)?;
+    let stride = row_bits.checked_add(31)?.checked_div(32)?.checked_mul(4)?;
+    let needed = offset.checked_add(stride.checked_mul(h as usize)?)?;
     if raw.len() < needed {
         return None;
     }
