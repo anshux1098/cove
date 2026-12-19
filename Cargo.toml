@@ -1,23 +1,30 @@
 [package]
 name = "rune-island"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
-description = "A native Windows Dynamic Island built in Rust with Rune — AI coding agent companion, media controls, system HUD, and focus timer."
+description = "Cove — A native Windows Dynamic Island built in pure Rust: AI coding agent hub, optical media stage, OS Control Center, Drop Shelf, and Alt+Space Omnibar."
+
+[[bin]]
+name = "cove"
+path = "src/main.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 qrcode = { version = "0.14", default-features = false }
-rune = { git = "https://github.com/anomalyco/rune", rev = "dbe04be337a7072e7ed16dee5e01a266c13c2b87", default-features = false, features = ["accessibility", "embedded-fonts", "png"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "dbe04be337a7072e7ed16dee5e01a266c13c2b87", default-features = false, features = ["accessibility", "embedded-fonts", "png", "windows-system-material"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
+    "Devices_Radios",
     "Foundation",
+    "Foundation_Collections",
     "Graphics_Imaging",
     "Media_Control",
     "Media_Ocr",
     "Storage_Streams",
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
@@ -27,6 +34,7 @@ windows = { version = "0.62", features = [
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
@@ -36,11 +44,14 @@ windows = { version = "0.62", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Variant",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-core = "0.62"
 
 # Required by anomalyco/rune (Cargo does not inherit [patch.crates-io] from git dependencies).
 [patch.crates-io]
@@ -60,8 +71,9 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-opt-level = "s"
-lto = "thin"
+opt-level = "z"
+lto = true
 codegen-units = 1
+panic = "abort"
 strip = "symbols"
 incremental = false

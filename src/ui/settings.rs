@@ -10,7 +10,9 @@ use crate::agents::hooks::{self, AgentHookStatus};
 use crate::config::AppConfig;
 use crate::license::{LicenseState, LicenseStatus};
 use crate::server::HOOK_ADDR;
-use crate::state::{EdgeAlign, FormFactor, FullscreenBehavior, MonitorPolicy};
+use crate::state::{
+    EdgeAlign, FormFactor, FullscreenBehavior, IdlePresence, MaximizedBehavior, MonitorPolicy,
+};
 use crate::theme::{self, CARD_BG, CHIP_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, ThemePreset};
 use crate::win::startup;
 
@@ -228,7 +230,7 @@ pub fn view(s: &SettingsState, _cx: &mut Cx<SettingsState>) -> El {
                 ),
         )
         .child(
-            text("v0.1 · Local & Private")
+            text("v2.0 · Local & Private")
                 .font(theme::font_caption())
                 .color(TEXT_MUTED),
         );
@@ -326,6 +328,28 @@ fn general_section(s: &SettingsState) -> El {
             },
         ))
         .child(setting_row(
+            "set-maximized-mode",
+            "Over Maximized Windows",
+            "Slim into a 3px optical filament over Chrome/VS Code so top browser tabs are never blocked",
+            s.cfg.maximized_behavior.label(),
+            s.cfg.maximized_behavior == MaximizedBehavior::SlimLine,
+            |s| {
+                s.cfg.maximized_behavior = s.cfg.maximized_behavior.toggled();
+                s.apply_and_save();
+            },
+        ))
+        .child(setting_row(
+            "set-idle-presence",
+            "Idle Presence Style",
+            "Standard Cove Eyes, Slim Line, or OLED Stealth (0px invisible until hovered/triggered)",
+            s.cfg.idle_presence.label(),
+            s.cfg.idle_presence != IdlePresence::Standard,
+            |s| {
+                s.cfg.idle_presence = s.cfg.idle_presence.next();
+                s.apply_and_save();
+            },
+        ))
+        .child(setting_row(
             "set-weather",
             "Whisper Header Weather",
             "Show subtle local temperature & sky beside the date (keyless wttr.in, every 30m)",
@@ -413,7 +437,7 @@ fn appearance_section(s: &SettingsState) -> El {
         .child(setting_row(
             "set-osd",
             "Hardware OSD Replacements",
-            "Morph notch for Volume, Brightness, Mic Mute, and Charger events",
+            "Morph notch for Volume, Brightness, Caps Lock, Mic Mute, and Charger events",
             if s.cfg.show_hardware_osd { "Enabled" } else { "Off" },
             s.cfg.show_hardware_osd,
             |s| {
@@ -642,7 +666,8 @@ fn media_section(s: &SettingsState) -> El {
 
 fn hotkeys_section() -> El {
     let rows = [
-        ("Alt + Shift + I", "Expand or collapse the Dynamic Island"),
+        ("Alt + Space", "Open Cove Omnibar (apps, :port, ocr, reminders)"),
+        ("Alt + Shift + I", "Expand or collapse Cove"),
         ("Alt + Shift + M", "Toggle default microphone mute + flash Mic OSD"),
         ("Alt + Shift + Y", "Allow pending AI agent permission prompt"),
         ("Alt + Shift + N", "Deny pending AI agent permission prompt"),

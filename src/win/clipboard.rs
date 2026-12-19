@@ -1,6 +1,50 @@
 use std::path::PathBuf;
 
+/// Returns true when the clipboard carries a Windows privacy/password-manager exclusion marker
+/// (`ExcludeClipboardContentFromMonitorProcessing` or `CanIncludeInClipboardHistory == 0`).
+#[cfg(windows)]
+fn is_clipboard_excluded() -> bool {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{
+        GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::core::PCWSTR;
+
+    unsafe {
+        let excl_name: Vec<u16> = "ExcludeClipboardContentFromMonitorProcessing"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let excl_fmt = RegisterClipboardFormatW(PCWSTR(excl_name.as_ptr()));
+        if excl_fmt != 0 && IsClipboardFormatAvailable(excl_fmt).is_ok() {
+            return true;
+        }
+
+        let hist_name: Vec<u16> = "CanIncludeInClipboardHistory"
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let hist_fmt = RegisterClipboardFormatW(PCWSTR(hist_name.as_ptr()));
+        if hist_fmt != 0 && IsClipboardFormatAvailable(hist_fmt).is_ok() {
+            if let Ok(handle) = GetClipboardData(hist_fmt) {
+                let hglobal = HGLOBAL(handle.0);
+                let ptr = GlobalLock(hglobal) as *const u32;
+                if !ptr.is_null() {
+                    let allow = *ptr;
+                    let _ = GlobalUnlock(hglobal);
+                    if allow == 0 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
 /// Reads Unicode text from the Windows clipboard when triggered by `WM_CLIPBOARDUPDATE`.
+/// Automatically ignores password-manager / privacy-excluded clipboard contents.
 #[cfg(windows)]
 pub fn read_unicode_text() -> Option<String> {
     use windows::Win32::Foundation::HGLOBAL;
@@ -19,6 +63,9 @@ pub fn read_unicode_text() -> Option<String> {
             return None;
         }
         let result = (|| {
+            if is_clipboard_excluded() {
+                return None;
+            }
             let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
             let hglobal = HGLOBAL(handle.0);
             let ptr = GlobalLock(hglobal) as *const u16;
@@ -60,6 +107,9 @@ pub fn read_clipboard_image_png() -> Option<PathBuf> {
             return None;
         }
         let saved = (|| {
+            if is_clipboard_excluded() {
+                return None;
+            }
             let handle = GetClipboardData(CF_DIB).ok()?;
             let hglobal = HGLOBAL(handle.0);
             let total_size = GlobalSize(hglobal);
@@ -148,10 +198,7 @@ fn decode_dib_rgba(raw: &[u8]) -> Option<image::RgbaImage> {
 
 #[cfg(windows)]
 fn captures_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("RuneIsland").join("captures")
+    crate::config::data_dir().join("captures")
 }
 
 #[cfg(windows)]

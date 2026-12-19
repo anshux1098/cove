@@ -1,3 +1,4 @@
+use rune::shape::{LineCap, Shape};
 use rune::{Color, El, Phase, SurfaceFit, col, el, icon, row, spacer, text};
 
 use crate::media::lyrics::LyricsStatus;
@@ -88,7 +89,7 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
     }
 
     let art_radius = if tok.dot_matrix_bars { 8.0 } else { 12.0 };
-    let artwork = if let Some(img) = s.media.artwork.as_ref().filter(|i| i.size().is_some()) {
+    let art_box = if let Some(img) = s.media.artwork.as_ref().filter(|i| i.size().is_some()) {
         el().size(56.0, 56.0)
             .radius(art_radius)
             .clip_rounded(art_radius)
@@ -103,19 +104,43 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             .child(icon(&theme::ICON_MUSIC, 20.0).color(accent))
     };
 
-    let lyric_line = s
+    // Subtle overlapping source badge in the bottom-right corner of album art (PixelPerch-inspired polish).
+    let badge_bg = if tok.fill.a >= 0.95 {
+        tok.fill
+    } else {
+        theme::NOTCH_BG
+    };
+    let artwork = row()
+        .w(58.0)
+        .h(58.0)
+        .items_end()
+        .child(art_box)
+        .child(
+            el().size(18.0, 18.0)
+                .radius(6.0)
+                .fill(accent.alpha(0.92))
+                .border(1.6, badge_bg)
+                .center()
+                .offset(-16.0, 1.0)
+                .child(icon(&theme::ICON_MUSIC, 9.5).color(Color::BLACK)),
+        );
+
+    let (lyric_cur, lyric_next) = s
         .lyrics
         .active_lines(s.media.position_secs)
-        .map(|(cur, _)| cur.to_owned())
-        .or_else(|| match s.lyrics.status {
-            LyricsStatus::Loading => Some("Syncing lyrics…".into()),
-            LyricsStatus::Instrumental => Some("♪ Instrumental".into()),
-            _ => None,
+        .map(|(cur, nxt)| (Some(cur.to_owned()), nxt.map(ToOwned::to_owned)))
+        .unwrap_or_else(|| {
+            let line = match s.lyrics.status {
+                LyricsStatus::Loading => Some("Syncing lyrics…".into()),
+                LyricsStatus::Instrumental => Some("♪ Instrumental".into()),
+                _ => None,
+            };
+            (line, None)
         });
 
     let mut meta = col()
         .grow(1.0)
-        .gap(2.0)
+        .gap(1.5)
         .child(
             text(s.media.title.clone())
                 .font(theme::font_title())
@@ -129,7 +154,7 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 .truncate(),
         );
 
-    if let Some(cur) = lyric_line {
+    if let Some(cur) = lyric_cur {
         meta = meta.child(
             text(cur)
                 .font(theme::font_caption())
@@ -138,6 +163,14 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 } else {
                     TEXT_MUTED
                 })
+                .truncate(),
+        );
+    }
+    if let Some(nxt) = lyric_next {
+        meta = meta.child(
+            text(nxt)
+                .font(rune::TextStyle::new(9.2, 480.0))
+                .color(TEXT_MUTED)
                 .truncate(),
         );
     }
@@ -290,7 +323,8 @@ fn media_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         .child(controls)
 }
 
-/// Wavy playing progress thread (flattens to a crisp precision scrubber on pause or hover).
+/// True continuous vector sine scrubber (`Shape::stroke_with`) + crisp vertical playhead pill.
+/// Smoothly flattens into a straight hairline bar when paused or hover-scrubbing.
 fn wavy_scrubber(
     track_w: f32,
     ratio: f32,
@@ -300,65 +334,80 @@ fn wavy_scrubber(
     accent: Color,
     tok: &theme::SurfaceTokens,
 ) -> El {
-    let fill_w = (track_w * ratio).clamp(0.0, track_w);
-
     if tok.dot_matrix_bars {
         return theme::metric_bar(track_w, 5.0, ratio, accent, tok);
     }
 
-    if hovered {
-        let thumb_left = (fill_w - 4.5).clamp(0.0, track_w - 9.0);
-        return row()
-            .w(track_w)
-            .h(12.0)
-            .items_center()
-            .child(
-                el().w(track_w)
-                    .h(5.0)
-                    .radius(2.5)
-                    .fill(tok.chip)
-                    .clip_rounded(2.5)
-                    .child(el().w(fill_w).h_full().radius(2.5).fill(accent)),
-            )
-            .child(
-                el().size(9.0, 9.0)
-                    .radius(4.5)
-                    .fill(Color::WHITE)
-                    .offset(thumb_left - track_w, 0.0),
-            );
-    }
-
-    if playing && fill_w >= 8.0 {
-        // Animated sinusoidal optical wave for the played segment + calm straight hairline for remaining.
-        const SEG_COUNT: usize = 30;
-        let seg_w = track_w / (SEG_COUNT as f32);
-        let active_segs = ((ratio * (SEG_COUNT as f32)).round() as usize).clamp(1, SEG_COUNT);
-        let phase_base = (tick as f32) * 0.42;
-
-        let mut wave = row().w(track_w).h(12.0).items_center();
-        for i in 0..SEG_COUNT {
-            if i < active_segs {
-                let y = (phase_base + (i as f32) * 0.62).sin() * 2.4;
-                wave = wave.child(
-                    el().w(seg_w)
-                        .h(2.6)
-                        .radius(1.3)
-                        .fill(accent)
-                        .offset(0.0, y),
-                );
-            } else {
-                wave = wave.child(el().w(seg_w).h(2.0).fill(tok.chip));
-            }
-        }
-        return wave;
-    }
+    let chip_col = tok.chip;
+    let clamped = ratio.clamp(0.0, 1.0);
 
     el().w(track_w)
-        .h(3.0)
-        .radius(1.5)
-        .fill(tok.chip)
-        .clip_rounded(1.5)
-        .child(el().w(fill_w).h_full().radius(1.5).fill(accent))
+        .h(14.0)
+        .shape_with(move |[w, h], _scale| {
+            let cy = h * 0.5;
+            let playhead_x = (w * clamped).clamp(1.5, w - 1.5);
+            let mut shape = Shape::new();
+
+            // Unplayed calm track hairline
+            if playhead_x + 3.0 < w {
+                shape = shape.line(
+                    [playhead_x + 3.0, cy],
+                    [w, cy],
+                    if hovered { 3.5 } else { 2.0 },
+                    LineCap::Round,
+                    chip_col,
+                );
+            }
+
+            if hovered {
+                if playhead_x > 1.5 {
+                    shape = shape.line([1.0, cy], [playhead_x, cy], 4.2, LineCap::Round, accent);
+                }
+                // Crisp circular knob when hover-scrubbing
+                shape = shape.rounded_rect(
+                    [playhead_x - 4.5, cy - 4.5, 9.0, 9.0],
+                    4.5,
+                    Color::WHITE,
+                );
+            } else if playing && playhead_x >= 8.0 {
+                // Continuous smooth vector sine wave up to playhead
+                const STEP: f32 = 2.0;
+                const WAVE_K: f32 = 0.34;
+                const AMP: f32 = 2.6;
+                let phase = (tick as f32) * 0.52;
+                let end_x = (playhead_x - 2.5).max(2.0);
+                let steps = ((end_x / STEP).ceil() as usize).max(2);
+                let mut pts = Vec::with_capacity(steps + 1);
+
+                for i in 0..=steps {
+                    let x = ((i as f32) * STEP).min(end_x);
+                    let env_start = (x / 7.0).min(1.0);
+                    let env_end = ((end_x - x) / 6.0).min(1.0);
+                    let y = cy + (x * WAVE_K - phase).sin() * AMP * env_start * env_end;
+                    pts.push([x, y]);
+                }
+
+                shape = shape.stroke_with(pts, false, 2.2, LineCap::Round, accent);
+                shape = shape.rounded_rect(
+                    [playhead_x - 1.25, cy - 5.2, 2.5, 10.4],
+                    1.25,
+                    Color::WHITE,
+                );
+            } else {
+                if playhead_x > 1.5 {
+                    shape = shape.line([1.0, cy], [playhead_x, cy], 2.6, LineCap::Round, accent);
+                }
+                if playhead_x >= 2.0 {
+                    shape = shape.rounded_rect(
+                        [playhead_x - 1.1, cy - 4.2, 2.2, 8.4],
+                        1.1,
+                        Color::WHITE.alpha(0.88),
+                    );
+                }
+            }
+
+            shape
+        })
 }
 
 fn companion_stage(s: &IslandState, tok: &theme::SurfaceTokens) -> El {

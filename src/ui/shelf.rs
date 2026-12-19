@@ -1,8 +1,9 @@
 use rune::{
-    Color, Cursor, DragItem, El, FileDialogOptions, SurfaceFit, col, el, icon, row, spacer, text,
+    Color, Cursor, DragItem, DragOperation, DragOutcome, El, FileDialogOptions, SurfaceFit, col,
+    el, icon, row, spacer, text,
 };
 
-use crate::state::{FormFactor, IslandState, ShelfItem, Toast};
+use crate::state::{FormFactor, IslandState, ShelfDragMode, ShelfItem, Toast};
 use crate::theme::{self, NOTCH_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
 
 /// Page 4: Bidirectional Drop Shelf Pro + Phone↔PC Zero-Cloud QR Drop.
@@ -105,20 +106,56 @@ pub fn view(s: &IslandState) -> El {
             );
 
         if !s.shelf_items.is_empty() {
-            header = header.child(
-                el().key("shelf-clear-btn")
-                    .role("button")
-                    .label("Clear drop shelf")
-                    .hit()
-                    .h(20.0)
-                    .px(7.5)
-                    .radius(10.0)
-                    .fill(tok.chip)
-                    .hover_fill(tok.chip_hover)
-                    .center()
-                    .on_press(|s: &mut IslandState| s.shelf_items.clear())
-                    .child(text("Clear").font(theme::font_caption()).color(TEXT_SECONDARY)),
-            );
+            let is_move = s.shelf_drag_mode == ShelfDragMode::Move;
+            header = header
+                .child(
+                    el().key("shelf-mode-toggle")
+                        .role("button")
+                        .label("Toggle Copy or Move on drag-out")
+                        .hit()
+                        .h(20.0)
+                        .px(7.5)
+                        .radius(10.0)
+                        .fill(if is_move {
+                            theme::accent_amber().alpha(0.20)
+                        } else {
+                            tok.chip
+                        })
+                        .hover_fill(tok.chip_hover)
+                        .border(
+                            1.0,
+                            if is_move {
+                                theme::accent_amber().alpha(0.45)
+                            } else {
+                                tok.card_border
+                            },
+                        )
+                        .center()
+                        .on_press(|s: &mut IslandState| s.toggle_shelf_drag_mode())
+                        .child(
+                            text(s.shelf_drag_mode.label())
+                                .font(theme::font_caption())
+                                .color(if is_move {
+                                    theme::accent_amber()
+                                } else {
+                                    TEXT_SECONDARY
+                                }),
+                        ),
+                )
+                .child(
+                    el().key("shelf-clear-btn")
+                        .role("button")
+                        .label("Clear drop shelf")
+                        .hit()
+                        .h(20.0)
+                        .px(7.5)
+                        .radius(10.0)
+                        .fill(tok.chip)
+                        .hover_fill(tok.chip_hover)
+                        .center()
+                        .on_press(|s: &mut IslandState| s.shelf_items.clear())
+                        .child(text("Clear").font(theme::font_caption()).color(TEXT_SECONDARY)),
+                );
         }
     }
 
@@ -242,7 +279,13 @@ pub fn view(s: &IslandState) -> El {
         let mut tiles = row().w_full().grow(1.0).gap(8.0);
         let count = s.shelf_items.len().min(3);
         for (idx, item) in s.shelf_items.iter().take(3).enumerate() {
-            tiles = tiles.child(shelf_tile(idx, item, s.dragging_out_idx == Some(idx), &tok));
+            tiles = tiles.child(shelf_tile(
+                idx,
+                item,
+                s.dragging_out_idx == Some(idx),
+                s.shelf_drag_mode,
+                &tok,
+            ));
         }
         if count < 3 {
             tiles = tiles.child(
@@ -272,10 +315,12 @@ fn shelf_tile(
     idx: usize,
     item: &ShelfItem,
     is_dragging: bool,
+    drag_mode: ShelfDragMode,
     tok: &theme::SurfaceTokens,
 ) -> El {
     let accent = tok.accent_primary;
     let path_for_drag = item.path.clone();
+    let path_for_end = item.path.clone();
     let path_for_reveal = item.path.clone();
     let path_str = item.path.to_string_lossy().into_owned();
 
@@ -307,10 +352,26 @@ fn shelf_tile(
         .cursor(Cursor::Grab)
         .opacity(if is_dragging { 0.35 } else { 1.0 })
         .drag_out(move |_: &IslandState| {
-            Some(DragItem::new().file(&path_for_drag).opaque(NOTCH_BG))
+            let mut di = DragItem::new().file(&path_for_drag).opaque(NOTCH_BG);
+            if drag_mode == ShelfDragMode::Move {
+                di = di.allow_move().operation(DragOperation::Move);
+            }
+            Some(di)
         })
         .on_drag_start(move |s: &mut IslandState, _| s.dragging_out_idx = Some(idx))
-        .on_drag_end(move |s: &mut IslandState, _outcome, _| s.dragging_out_idx = None)
+        .on_drag_end(move |s: &mut IslandState, outcome, _| {
+            s.dragging_out_idx = None;
+            if drag_mode == ShelfDragMode::Move
+                && (outcome == DragOutcome::Moved || !path_for_end.exists())
+            {
+                s.remove_shelf_item_by_path(&path_for_end);
+                s.toast = Some(Toast {
+                    title: "Moved from Shelf".into(),
+                    body: String::new(),
+                    expires_at: std::time::Instant::now() + std::time::Duration::from_secs(2),
+                });
+            }
+        })
         .child(
             row()
                 .w_full()

@@ -6,9 +6,10 @@ use crate::state::{
 use crate::theme::{self, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, ThemePreset};
 use crate::ui::timer;
 
-/// Room 4 ("Control"): Apple-grade Control Center inside the notch + Focus & Scratchpad sub-view.
-/// - Left: Two sculptural vertical drag-to-scrub capsule sliders (Brightness & Volume).
-/// - Right: 2×2 tactile quick tiles (Mic, Night Light, Pre-Call Mirror, Focus Timer) + Power Plan bar.
+/// Room 4 ("Control"): Apple-grade Control Center inside the notch + Audio Mixer + Focus & Notes.
+/// - `Control`: Brightness & Volume vertical capsules + Audio Output chip + Wi-Fi/BT/Mic/Night tiles + Mirror + Power Plan.
+/// - `Audio`: 1-click Output Device switcher + live Per-App Volume mixer.
+/// - `Focus & Notes`: Pomodoro timer, pinned Focus Task, and persistent Scratchpad.
 pub fn view(s: &IslandState) -> El {
     let tok = theme::surface_tokens(s.theme, s.form_factor == FormFactor::DockedNotch);
 
@@ -26,13 +27,20 @@ pub fn view(s: &IslandState) -> El {
     let sub_bar = row()
         .w_full()
         .h(22.0)
-        .gap(6.0)
+        .gap(5.0)
         .items_center()
         .child(sub_pill(
             "control-sub-center",
             "Control",
             s.control_sub == ControlSection::Center,
             ControlSection::Center,
+            &tok,
+        ))
+        .child(sub_pill(
+            "control-sub-audio",
+            "Audio",
+            s.control_sub == ControlSection::Audio,
+            ControlSection::Audio,
             &tok,
         ))
         .child(sub_pill(
@@ -51,6 +59,7 @@ pub fn view(s: &IslandState) -> El {
 
     let content = match s.control_sub {
         ControlSection::Center => control_center_body(s, &tok),
+        ControlSection::Audio => audio_mixer_body(s, &tok),
         ControlSection::Focus => timer::view(s),
     };
 
@@ -64,8 +73,8 @@ pub fn view(s: &IslandState) -> El {
 }
 
 fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
-    const SLIDER_H: f32 = 114.0;
-    const SLIDER_W: f32 = 52.0;
+    const SLIDER_H: f32 = 90.0;
+    const SLIDER_W: f32 = 50.0;
 
     let bright_pct = s.system.brightness_percent;
     let vol_pct = if s.system.muted {
@@ -87,44 +96,115 @@ fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         tok.accent_primary
     };
 
-    let sliders = row()
-        .gap(8.0)
+    let output_btn = row()
+        .key("control-output-chip")
+        .role("button")
+        .label("Switch audio output or adjust app volumes")
+        .hit()
+        .w(108.0)
+        .h(26.0)
+        .px(8.0)
+        .gap(6.0)
+        .radius(if tok.dot_matrix_bars { 7.0 } else { 11.0 })
+        .fill(if tok.cardless {
+            Color { r: 1.0, g: 1.0, b: 1.0, a: 0.05 }
+        } else {
+            tok.card
+        })
+        .hover_fill(tok.card_hover)
+        .border(1.0, tok.card_border)
         .items_center()
-        .child(vertical_capsule_slider(
-            "control-brightness-slider",
-            "Display Brightness",
-            &theme::ICON_SUN,
-            bright_pct,
-            bright_fill,
-            SLIDER_W,
-            SLIDER_H,
-            tok,
-            |s, pct, commit| {
-                s.system.brightness_percent = pct;
-                if commit {
-                    s.set_brightness(pct);
-                }
-            },
-        ))
-        .child(vertical_capsule_slider(
-            "control-volume-slider",
-            "System Volume",
-            &theme::ICON_VOLUME,
-            vol_pct,
-            vol_fill,
-            SLIDER_W,
-            SLIDER_H,
-            tok,
-            |s, pct, commit| {
-                s.system.volume_percent = pct;
-                s.system.muted = pct == 0;
-                if commit {
-                    s.send_volume(VolumeCommand::SetPercent(pct));
-                }
-            },
-        ));
+        .on_press(|s: &mut IslandState| s.open_control_sub(ControlSection::Audio))
+        .child(icon(&theme::ICON_HEADPHONES, 12.0).color(tok.accent_primary))
+        .child(
+            el().grow(1.0).clip_rounded(0.0).child(
+                text(s.system.audio_output_name.clone())
+                    .font(theme::font_caption())
+                    .color(TEXT_PRIMARY)
+                    .truncate(),
+            ),
+        )
+        .child(text("›").font(theme::font_caption()).color(TEXT_MUTED));
 
-    // 2×2 Quick Tiles
+    let left_col = col()
+        .w(108.0)
+        .gap(6.0)
+        .items_center()
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(vertical_capsule_slider(
+                    "control-brightness-slider",
+                    "Display Brightness",
+                    &theme::ICON_SUN,
+                    bright_pct,
+                    bright_fill,
+                    SLIDER_W,
+                    SLIDER_H,
+                    tok,
+                    |s, pct, commit| {
+                        s.system.brightness_percent = pct;
+                        if commit {
+                            s.set_brightness(pct);
+                        }
+                    },
+                ))
+                .child(vertical_capsule_slider(
+                    "control-volume-slider",
+                    "System Volume",
+                    &theme::ICON_VOLUME,
+                    vol_pct,
+                    vol_fill,
+                    SLIDER_W,
+                    SLIDER_H,
+                    tok,
+                    |s, pct, commit| {
+                        s.system.volume_percent = pct;
+                        s.system.muted = pct == 0;
+                        if commit {
+                            s.send_volume(VolumeCommand::SetPercent(pct));
+                        }
+                    },
+                )),
+        )
+        .child(output_btn);
+
+    // 2×2 Quick Tiles: Wi-Fi, Bluetooth, Mic, Night Light
+    let wifi_state = s.system.wifi_on;
+    let wifi_on = wifi_state.unwrap_or(false);
+    let wifi_tile = quick_tile(
+        "control-tile-wifi",
+        "Wi-Fi",
+        match wifi_state {
+            Some(true) => "Connected",
+            Some(false) => "Off",
+            None => "Open Settings",
+        },
+        &theme::ICON_WIFI,
+        tok.accent_primary,
+        wifi_on,
+        tok,
+        |s| s.toggle_wifi(),
+    );
+
+    let bt_state = s.system.bluetooth_on;
+    let bt_on = bt_state.unwrap_or(false);
+    let bt_tile = quick_tile(
+        "control-tile-bt",
+        "Bluetooth",
+        match bt_state {
+            Some(true) => "Ready",
+            Some(false) => "Off",
+            None => "Open Settings",
+        },
+        &theme::ICON_BLUETOOTH,
+        theme::accent_violet(),
+        bt_on,
+        tok,
+        |s| s.toggle_bluetooth(),
+    );
+
     let mic_muted = s.system.mic_muted;
     let mic_color = if mic_muted {
         theme::accent_rose()
@@ -158,40 +238,34 @@ fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         |s| s.toggle_night_light(),
     );
 
-    let mirror_tile = quick_tile(
-        "control-tile-mirror",
-        "Pre-Call",
-        "Webcam check",
-        &theme::ICON_CAMERA,
-        tok.accent_primary,
-        false,
-        tok,
-        |s| {
+    let mirror_chip = row()
+        .key("control-tile-mirror")
+        .role("button")
+        .label("Open Pre-Call Webcam Mirror")
+        .hit()
+        .h(26.0)
+        .px(9.0)
+        .gap(5.0)
+        .radius(if tok.dot_matrix_bars { 7.0 } else { 11.0 })
+        .fill(if tok.cardless {
+            Color { r: 1.0, g: 1.0, b: 1.0, a: 0.04 }
+        } else {
+            tok.card
+        })
+        .hover_fill(tok.card_hover)
+        .border(1.0, tok.card_border)
+        .items_center()
+        .on_press(|s: &mut IslandState| {
             s.mode = IslandMode::Compact;
             crate::win::camera::open_mirror_window();
-        },
-    );
-
-    let focus_running = s.timer.running;
-    let focus_tile = quick_tile(
-        "control-tile-focus",
-        &s.timer.formatted(),
-        if focus_running { "Running" } else { "Focus & Notes" },
-        &theme::ICON_TIMER,
-        if focus_running {
-            theme::accent_emerald()
-        } else {
-            tok.accent_primary
-        },
-        focus_running,
-        tok,
-        |s| s.open_control_sub(ControlSection::Focus),
-    );
+        })
+        .child(icon(&theme::ICON_CAMERA, 12.0).color(tok.accent_primary))
+        .child(text("Mirror").font(theme::font_caption()).color(TEXT_PRIMARY));
 
     // Bottom segmented Power Plan bar
     let mut power_bar = row()
         .key("control-power-bar")
-        .w_full()
+        .grow(1.0)
         .h(26.0)
         .padding(2.5)
         .gap(3.0)
@@ -211,6 +285,10 @@ fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
             PowerProfile::Balanced => tok.accent_primary,
             PowerProfile::Performance => theme::accent_amber(),
         };
+        let label = match profile {
+            PowerProfile::Performance => "Perf",
+            other => other.label(),
+        };
         power_bar = power_bar.child(
             el().key(format!("power-{}", profile.label()))
                 .role("button")
@@ -228,21 +306,26 @@ fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
                 .center()
                 .on_press(move |s: &mut IslandState| s.set_power_profile(profile))
                 .child(
-                    text(profile.label())
+                    text(label)
                         .font(theme::font_caption())
                         .color(if on { active_col } else { TEXT_MUTED }),
                 ),
         );
     }
 
+    let bottom_row = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .child(mirror_chip)
+        .child(power_bar);
+
     let right_grid = col()
         .grow(1.0)
-        .h(SLIDER_H)
         .gap(6.0)
+        .child(row().w_full().gap(6.0).child(wifi_tile).child(bt_tile))
         .child(row().w_full().gap(6.0).child(mic_tile).child(night_tile))
-        .child(row().w_full().gap(6.0).child(mirror_tile).child(focus_tile))
-        .child(spacer())
-        .child(power_bar);
+        .child(bottom_row);
 
     row()
         .key("control-center-bento")
@@ -250,8 +333,233 @@ fn control_center_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
         .h_full()
         .gap(10.0)
         .items_center()
-        .child(sliders)
+        .child(left_col)
         .child(right_grid)
+}
+
+fn audio_mixer_body(s: &IslandState, tok: &theme::SurfaceTokens) -> El {
+    let mut outputs_col = col()
+        .key("audio-outputs-list")
+        .w(182.0)
+        .h_full()
+        .gap(5.0)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .child(
+                    text("Output Devices")
+                        .font(theme::font_caption())
+                        .color(TEXT_MUTED),
+                )
+                .child(spacer())
+                .child(
+                    el().key("audio-cycle-output")
+                        .role("button")
+                        .label("Cycle next audio output")
+                        .hit()
+                        .h(16.0)
+                        .px(6.0)
+                        .radius(8.0)
+                        .fill(tok.chip)
+                        .hover_fill(tok.chip_hover)
+                        .center()
+                        .on_press(|s: &mut IslandState| s.cycle_next_audio_output())
+                        .child(text("Cycle").font(theme::font_caption()).color(tok.accent_primary)),
+                ),
+        );
+
+    if s.audio_outputs.is_empty() {
+        outputs_col = outputs_col.child(
+            el().w_full()
+                .grow(1.0)
+                .center()
+                .child(
+                    text("Default system speakers")
+                        .font(theme::font_caption())
+                        .color(TEXT_SECONDARY),
+                ),
+        );
+    } else {
+        for (idx, dev) in s.audio_outputs.iter().take(3).enumerate() {
+            let id = dev.id.clone();
+            let short = crate::win::control::short_audio_name(&dev.name);
+            let name_full = dev.name.clone();
+            let is_def = dev.is_default;
+            outputs_col = outputs_col.child(
+                row()
+                    .key(format!("audio-out-{idx}"))
+                    .role("button")
+                    .label(format!("Switch output to {name_full}"))
+                    .hit()
+                    .w_full()
+                    .h(28.0)
+                    .px(9.0)
+                    .gap(7.0)
+                    .radius(if tok.dot_matrix_bars { 7.0 } else { 10.0 })
+                    .fill(if is_def {
+                        tok.accent_primary.alpha(0.16)
+                    } else if tok.cardless {
+                        Color { r: 1.0, g: 1.0, b: 1.0, a: 0.03 }
+                    } else {
+                        tok.card
+                    })
+                    .hover_fill(tok.card_hover)
+                    .border(
+                        1.0,
+                        if is_def {
+                            tok.accent_primary.alpha(0.40)
+                        } else {
+                            tok.card_border
+                        },
+                    )
+                    .items_center()
+                    .on_press(move |s: &mut IslandState| {
+                        s.select_audio_output(id.clone(), short.clone())
+                    })
+                    .child(
+                        el().size(6.0, 6.0)
+                            .radius(3.0)
+                            .fill(if is_def { tok.accent_primary } else { TEXT_MUTED }),
+                    )
+                    .child(
+                        el().grow(1.0).clip_rounded(0.0).child(
+                            text(dev.name.clone())
+                                .font(theme::font_caption())
+                                .color(if is_def { TEXT_PRIMARY } else { TEXT_SECONDARY })
+                                .truncate(),
+                        ),
+                    ),
+            );
+        }
+    }
+
+    let mut mixer_col = col()
+        .key("audio-app-mixer")
+        .grow(1.0)
+        .h_full()
+        .gap(5.0)
+        .child(
+            text("App Volume")
+                .font(theme::font_caption())
+                .color(TEXT_MUTED),
+        );
+
+    if s.app_audio_sessions.is_empty() {
+        mixer_col = mixer_col.child(
+            el().w_full()
+                .grow(1.0)
+                .center()
+                .child(
+                    text("No apps playing audio")
+                        .font(theme::font_caption())
+                        .color(TEXT_SECONDARY),
+                ),
+        );
+    } else {
+        for (idx, app) in s.app_audio_sessions.iter().take(3).enumerate() {
+            let exe_mute = app.exe_key.clone();
+            let exe_drag = app.exe_key.clone();
+            let color = if app.muted {
+                theme::accent_rose()
+            } else {
+                tok.accent_primary
+            };
+            let ratio = if app.muted {
+                0.0
+            } else {
+                app.volume_percent as f32 / 100.0
+            };
+            const BAR_W: f32 = 96.0;
+
+            mixer_col = mixer_col.child(
+                row()
+                    .key(format!("app-audio-{idx}"))
+                    .w_full()
+                    .h(28.0)
+                    .px(8.0)
+                    .gap(7.0)
+                    .radius(if tok.dot_matrix_bars { 7.0 } else { 10.0 })
+                    .fill(if tok.cardless {
+                        Color { r: 1.0, g: 1.0, b: 1.0, a: 0.03 }
+                    } else {
+                        tok.card
+                    })
+                    .border(1.0, tok.card_border)
+                    .items_center()
+                    .child(
+                        el().key(format!("app-mute-{idx}"))
+                            .role("button")
+                            .label(format!("Mute {}", app.name))
+                            .hit()
+                            .size(18.0, 18.0)
+                            .radius(9.0)
+                            .fill(color.alpha(0.16))
+                            .hover_fill(color.alpha(0.28))
+                            .center()
+                            .on_press(move |s: &mut IslandState| s.toggle_app_audio_mute(&exe_mute))
+                            .child(
+                                icon(
+                                    if app.muted {
+                                        &theme::ICON_MIC_OFF
+                                    } else {
+                                        &theme::ICON_VOLUME
+                                    },
+                                    10.0,
+                                )
+                                .color(color),
+                            ),
+                    )
+                    .child(
+                        el().grow(1.0).clip_rounded(0.0).child(
+                            text(app.name.clone())
+                                .font(theme::font_caption())
+                                .color(TEXT_PRIMARY)
+                                .truncate(),
+                        ),
+                    )
+                    .child(
+                        el().key(format!("app-vol-slider-{idx}"))
+                            .role("slider")
+                            .label(format!("Volume for {}", app.name))
+                            .hit()
+                            .w(BAR_W)
+                            .h(16.0)
+                            .items_center()
+                            .on_drag(move |s: &mut IslandState, d, tx| {
+                                let pct = ((d.x / BAR_W).clamp(0.0, 1.0) * 100.0).round() as u8;
+                                match d.phase {
+                                    Phase::Down | Phase::Move => {
+                                        s.set_app_audio_volume(&exe_drag, pct);
+                                        tx.instant();
+                                    }
+                                    Phase::Up => {
+                                        if !d.cancelled() {
+                                            s.set_app_audio_volume(&exe_drag, pct);
+                                        }
+                                    }
+                                }
+                            })
+                            .child(theme::metric_bar(BAR_W, 5.0, ratio, color, tok)),
+                    )
+                    .child(
+                        text(format!("{}%", if app.muted { 0 } else { app.volume_percent }))
+                            .font(theme::font_mono())
+                            .color(color),
+                    ),
+            );
+        }
+    }
+
+    row()
+        .key("control-audio-bento")
+        .w_full()
+        .h_full()
+        .gap(10.0)
+        .items_center()
+        .child(outputs_col)
+        .child(el().w(1.0).h(106.0).fill(tok.divider.alpha(0.7)))
+        .child(mixer_col)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -266,20 +574,20 @@ fn vertical_capsule_slider(
     tok: &theme::SurfaceTokens,
     on_change: impl Fn(&mut IslandState, u8, bool) + 'static,
 ) -> El {
-    let radius = if tok.dot_matrix_bars { 9.0 } else { 16.0 };
+    let radius = if tok.dot_matrix_bars { 9.0 } else { 15.0 };
     let ratio = (percent as f32 / 100.0).clamp(0.0, 1.0);
     let fill_h = (h * ratio).round();
     let empty_h = (h - fill_h).max(0.0);
 
-    // Invert icon/label color only when the luminous white fill rises behind each element
-    let icon_on_fill = ratio >= 0.24 && tok.preset == ThemePreset::PureVoid;
+    let icon_on_fill = ratio >= 0.22 && tok.preset == ThemePreset::PureVoid;
+    let pct_on_fill = ratio >= 0.42 && tok.preset == ThemePreset::PureVoid;
     let fg = if icon_on_fill {
         Color::BLACK
     } else {
         TEXT_PRIMARY
     };
-    let pct_fg = if ratio >= 0.86 && tok.preset == ThemePreset::PureVoid {
-        Color::BLACK.alpha(0.82)
+    let pct_fg = if pct_on_fill {
+        Color::BLACK.alpha(0.84)
     } else {
         TEXT_SECONDARY
     };
@@ -290,26 +598,25 @@ fn vertical_capsule_slider(
         tok.card
     };
 
-    // Base fill bar rising from bottom
     let meter = col()
         .w(w)
         .h(h)
         .child(el().w_full().h(empty_h))
         .child(el().w_full().h(fill_h).fill(fill_color));
 
-    // Overlay icon + percentage centered near bottom
     let overlay = col()
         .w(w)
         .h(h)
-        .py(9.0)
+        .py(8.0)
+        .gap(3.0)
         .items_center()
+        .child(spacer())
         .child(
             text(format!("{percent}%"))
-                .font(theme::font_mono())
+                .font(rune::TextStyle::new(9.5, 600.0).features("'tnum' 1"))
                 .color(pct_fg),
         )
-        .child(spacer())
-        .child(icon(glyph, 15.0).color(fg));
+        .child(icon(glyph, 14.0).color(fg));
 
     el().key(key)
         .role("slider")
@@ -373,21 +680,21 @@ fn quick_tile(
         .label(title.to_owned())
         .hit()
         .grow(1.0)
-        .h(38.0)
-        .px(9.0)
-        .gap(8.0)
-        .radius(if tok.dot_matrix_bars { 8.0 } else { 12.0 })
+        .h(37.0)
+        .px(8.0)
+        .gap(7.0)
+        .radius(if tok.dot_matrix_bars { 8.0 } else { 11.0 })
         .fill(bg)
         .hover_fill(tok.card_hover)
         .border(1.0, border)
         .items_center()
         .on_press(on_press)
         .child(
-            el().size(24.0, 24.0)
-                .radius(12.0)
+            el().size(22.0, 22.0)
+                .radius(11.0)
                 .fill(accent.alpha(if active { 0.24 } else { 0.14 }))
                 .center()
-                .child(icon(glyph, 12.5).color(accent)),
+                .child(icon(glyph, 12.0).color(accent)),
         )
         .child(
             col()
@@ -401,7 +708,7 @@ fn quick_tile(
                 )
                 .child(
                     text(subtitle.to_owned())
-                        .font(theme::font_caption())
+                        .font(rune::TextStyle::new(9.2, 500.0))
                         .color(if active { accent } else { TEXT_MUTED })
                         .truncate(),
                 ),

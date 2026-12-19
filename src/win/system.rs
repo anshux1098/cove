@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use rune::OverlayHandle;
 
 use crate::state::{
-    FullscreenBehavior, HardwareOsdKind, IslandState, PowerProfile, SystemState, VolumeCommand,
+    AppAudioSession, AudioOutputDevice, FullscreenBehavior, HardwareOsdKind, IslandState,
+    PowerProfile, SystemState, VolumeCommand,
 };
 
 const HK_TOGGLE_ISLAND: i32 = 1;
@@ -13,6 +14,7 @@ const HK_ALLOW_PROMPT: i32 = 3;
 const HK_DENY_PROMPT: i32 = 4;
 const HK_SCREEN_OCR: i32 = 5;
 const HK_COLOR_PICKER: i32 = 6;
+const HK_OMNIBAR: i32 = 7;
 
 /// Spawns background Windows system workers:
 /// 1. Polls battery/charging, memory, master volume, mic mute, local clock, and fullscreen state.
@@ -30,13 +32,29 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
             #[cfg(windows)]
             let _com = ComGuard::init();
 
+            let ov_apps = overlay.clone();
+            std::thread::spawn(move || {
+                let apps = crate::win::apps::scan_start_menu_apps();
+                ov_apps.update(move |s, _| {
+                    s.installed_apps = apps;
+                });
+            });
+
             let mut last_sys_poll = Instant::now() - Duration::from_secs(10);
+            let mut last_audio_poll = Instant::now() - Duration::from_secs(10);
+            let mut last_reminder_poll = Instant::now() - Duration::from_secs(5);
             let mut last_weather_poll = Instant::now() - Duration::from_secs(3600);
             let mut prev_sys: Option<SystemState> = None;
             let mut prev_sent_sys: Option<SystemState> = None;
+            let mut prev_outputs: Vec<AudioOutputDevice> = Vec::new();
+            let mut prev_app_audio: Vec<AppAudioSession> = Vec::new();
+            let mut cached_radios: (Option<bool>, Option<bool>) = (None, None);
+            let mut cached_output_name: String = "Speakers".into();
             let mut cached_weather: Option<String> = None;
             let mut prev_cpu_times: Option<(u64, u64, u64)> = None;
+            let mut prev_caps: Option<bool> = None;
             let mut was_fullscreen = false;
+            let mut was_maximized = false;
 
             loop {
                 while let Ok(cmd) = rx.try_recv() {
@@ -46,12 +64,14 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                     let _ = cmd;
                 }
 
-                let is_fullscreen = is_foreground_fullscreen();
-                if is_fullscreen != was_fullscreen {
+                let (is_fullscreen, is_maximized) = detect_window_states();
+                if is_fullscreen != was_fullscreen || is_maximized != was_maximized {
                     was_fullscreen = is_fullscreen;
+                    was_maximized = is_maximized;
                     let handle_for_vis = overlay.clone();
                     overlay.update(move |s, _| {
                         s.fullscreen_active = is_fullscreen;
+                        s.maximized_active = is_maximized && !is_fullscreen;
                         if !s.auto_hide_fullscreen
                             || s.fullscreen_behavior == FullscreenBehavior::MicroTelemetry
                         {
@@ -68,7 +88,24 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                     });
                 }
 
+                let caps_now = is_caps_lock_on();
+                let mut caps_changed = None;
+                if let Some(prev) = prev_caps {
+                    if prev != caps_now {
+                        caps_changed = Some(HardwareOsdKind::CapsLock { enabled: caps_now });
+                    }
+                }
+                prev_caps = Some(caps_now);
+
                 let now = Instant::now();
+                if now.duration_since(last_reminder_poll) >= Duration::from_secs(1) {
+                    last_reminder_poll = now;
+                    let unix_now = crate::reminders::now_unix_secs();
+                    overlay.update(move |s, _| {
+                        let _ = s.check_due_reminders(unix_now);
+                    });
+                }
+
                 if now.duration_since(last_weather_poll) >= Duration::from_secs(1800) {
                     last_weather_poll = now;
                     let ov_w = overlay.clone();
@@ -83,30 +120,51 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                     });
                 }
 
+                let mut audio_update: Option<(Vec<AudioOutputDevice>, Vec<AppAudioSession>)> = None;
+                if now.duration_since(last_audio_poll) >= Duration::from_millis(1200) {
+                    last_audio_poll = now;
+                    let outputs = crate::win::control::list_audio_outputs();
+                    let apps = crate::win::control::list_app_audio_sessions();
+                    cached_radios = crate::win::control::read_radio_states();
+                    if let Some(def) = outputs.iter().find(|d| d.is_default) {
+                        cached_output_name = crate::win::control::short_audio_name(&def.name);
+                    }
+                    if outputs != prev_outputs || apps != prev_app_audio {
+                        prev_outputs = outputs.clone();
+                        prev_app_audio = apps.clone();
+                        audio_update = Some((outputs, apps));
+                    }
+                }
+
                 let poll_sys = now.duration_since(last_sys_poll) >= Duration::from_millis(600);
-                let mut detected_osd: Option<HardwareOsdKind> = None;
+                let mut detected_osd: Option<HardwareOsdKind> = caps_changed;
                 let sys_snapshot = if poll_sys {
                     last_sys_poll = now;
                     let mut next = read_system_state(&mut prev_cpu_times);
+                    next.wifi_on = cached_radios.0;
+                    next.bluetooth_on = cached_radios.1;
+                    next.audio_output_name = cached_output_name.clone();
                     if let Some(prev) = &prev_sys {
                         next.brightness_percent = prev.brightness_percent;
                         next.power_profile = prev.power_profile;
                         next.night_light = prev.night_light;
                         next.weather_label = cached_weather.clone();
-                        if next.volume_percent != prev.volume_percent || next.muted != prev.muted {
-                            detected_osd = Some(HardwareOsdKind::Volume {
-                                percent: next.volume_percent,
-                                muted: next.muted,
-                            });
-                        } else if next.mic_muted != prev.mic_muted {
-                            detected_osd = Some(HardwareOsdKind::MicMute {
-                                muted: next.mic_muted,
-                            });
-                        } else if next.charging != prev.charging {
-                            detected_osd = Some(HardwareOsdKind::Power {
-                                percent: next.battery_percent,
-                                charging: next.charging,
-                            });
+                        if detected_osd.is_none() {
+                            if next.volume_percent != prev.volume_percent || next.muted != prev.muted {
+                                detected_osd = Some(HardwareOsdKind::Volume {
+                                    percent: next.volume_percent,
+                                    muted: next.muted,
+                                });
+                            } else if next.mic_muted != prev.mic_muted {
+                                detected_osd = Some(HardwareOsdKind::MicMute {
+                                    muted: next.mic_muted,
+                                });
+                            } else if next.charging != prev.charging {
+                                detected_osd = Some(HardwareOsdKind::Power {
+                                    percent: next.battery_percent,
+                                    charging: next.charging,
+                                });
+                            }
                         }
                     }
                     cached_weather = next.weather_label.clone();
@@ -120,6 +178,7 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                 if (!was_fullscreen || sys_update.is_some())
                     && (detected_osd.is_some()
                         || sys_update.is_some()
+                        || audio_update.is_some()
                         || crate::state::IDLE_NEEDS_TICK.load(std::sync::atomic::Ordering::Relaxed))
                 {
                     if let Some(ref s) = sys_update {
@@ -168,6 +227,10 @@ pub fn spawn(overlay: OverlayHandle<IslandState>) -> Sender<VolumeCommand> {
                         if let Some(kind) = detected_osd {
                             s.trigger_osd(kind);
                         }
+                        if let Some((outputs, apps)) = audio_update {
+                            s.audio_outputs = outputs;
+                            s.app_audio_sessions = apps;
+                        }
                         if let Some(mut sys) = sys_update {
                             sys.brightness_percent = s.system.brightness_percent;
                             sys.power_profile = s.system.power_profile;
@@ -203,6 +266,7 @@ fn spawn_hotkey_thread(overlay: OverlayHandle<IslandState>, vol_tx: Sender<Volum
             let _ = RegisterHotKey(None, HK_DENY_PROMPT, mods, b'N' as u32);
             let _ = RegisterHotKey(None, HK_SCREEN_OCR, mods, b'O' as u32);
             let _ = RegisterHotKey(None, HK_COLOR_PICKER, mods, b'C' as u32);
+            let _ = RegisterHotKey(None, HK_OMNIBAR, MOD_ALT | MOD_NOREPEAT, 0x20);
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -244,6 +308,15 @@ fn spawn_hotkey_thread(overlay: OverlayHandle<IslandState>, vol_tx: Sender<Volum
                                 crate::win::capture::CaptureMode::ColorPicker,
                             );
                         }
+                        HK_OMNIBAR => {
+                            overlay.update(|s, _| {
+                                if s.mode == crate::state::IslandMode::Omnibar {
+                                    s.close_omnibar();
+                                } else {
+                                    s.open_omnibar();
+                                }
+                            });
+                        }
                         _ => {}
                     }
                 }
@@ -255,83 +328,168 @@ fn spawn_hotkey_thread(overlay: OverlayHandle<IslandState>, vol_tx: Sender<Volum
             let _ = UnregisterHotKey(None, HK_DENY_PROMPT);
             let _ = UnregisterHotKey(None, HK_SCREEN_OCR);
             let _ = UnregisterHotKey(None, HK_COLOR_PICKER);
+            let _ = UnregisterHotKey(None, HK_OMNIBAR);
         })
         .ok();
 }
 
 #[cfg(windows)]
-fn is_foreground_fullscreen() -> bool {
-    use windows::Win32::Foundation::RECT;
+fn is_caps_lock_on() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+    unsafe { (GetKeyState(0x14) & 1) != 0 }
+}
+
+#[cfg(not(windows))]
+fn is_caps_lock_on() -> bool {
+    false
+}
+
+/// Returns `(is_fullscreen, is_maximized_on_active_monitor)`.
+#[cfg(windows)]
+fn detect_window_states() -> (bool, bool) {
+    use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows::core::BOOL;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+        EnumWindows, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowArranged, IsWindowVisible, IsZoomed,
+        WS_CAPTION, WS_THICKFRAME,
     };
 
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() || !IsWindowVisible(hwnd).as_bool() {
-            return false;
-        }
-
-        let mut pid: u32 = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == std::process::id() {
-            return false;
-        }
-
-        let mut class_buf = [0u16; 64];
-        let len = GetClassNameW(hwnd, &mut class_buf);
-        if len > 0 {
-            let class_name = String::from_utf16_lossy(&class_buf[..len as usize]);
-            if matches!(
-                class_name.as_str(),
-                "Progman"
-                    | "WorkerW"
-                    | "Shell_TrayWnd"
-                    | "Shell_SecondaryTrayWnd"
-                    | "Windows.UI.Core.CoreWindow"
-            ) {
-                return false;
-            }
-        }
-
-        let mut win_rect = RECT::default();
-        if GetWindowRect(hwnd, &mut win_rect).is_err() {
-            return false;
-        }
-
-        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        if hmon.0.is_null() {
-            return false;
+        let fg = GetForegroundWindow();
+        let mut is_fullscreen = false;
+        let target_mon = if !fg.0.is_null() {
+            MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+        } else {
+            return (false, false);
+        };
+        if target_mon.0.is_null() {
+            return (false, false);
         }
 
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
-            return false;
+        if !GetMonitorInfoW(target_mon, &mut mi).as_bool() {
+            return (false, false);
         }
-
         let mon = mi.rcMonitor;
-        let w = mon.right - mon.left;
-        let h = mon.bottom - mon.top;
-        if w <= 0 || h <= 0 {
-            return false;
+        if mon.right <= mon.left || mon.bottom <= mon.top {
+            return (false, false);
         }
 
-        win_rect.left <= mon.left
-            && win_rect.top <= mon.top
-            && win_rect.right >= mon.right
-            && win_rect.bottom >= mon.bottom
+        // Check fullscreen on foreground window
+        if IsWindowVisible(fg).as_bool() {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid != std::process::id() {
+                let mut class_buf = [0u16; 64];
+                let len = GetClassNameW(fg, &mut class_buf);
+                let class_name = if len > 0 {
+                    String::from_utf16_lossy(&class_buf[..len as usize])
+                } else {
+                    String::new()
+                };
+                let desktop = matches!(
+                    class_name.as_str(),
+                    "Progman"
+                        | "WorkerW"
+                        | "Shell_TrayWnd"
+                        | "Shell_SecondaryTrayWnd"
+                        | "Windows.UI.Core.CoreWindow"
+                );
+                if !desktop {
+                    let mut win_rect = RECT::default();
+                    if GetWindowRect(fg, &mut win_rect).is_ok() {
+                        let zoomed = IsZoomed(fg).as_bool();
+                        let framed = (GetWindowLongW(fg, GWL_STYLE) as u32
+                            & (WS_THICKFRAME.0 | WS_CAPTION.0))
+                            != 0;
+                        let covers = win_rect.left <= mon.left
+                            && win_rect.top <= mon.top
+                            && win_rect.right >= mon.right
+                            && win_rect.bottom >= mon.bottom;
+                        is_fullscreen = covers && (!zoomed || !framed);
+                    }
+                }
+            }
+        }
+
+        if is_fullscreen {
+            return (true, false);
+        }
+
+        // Check whether any visible app above the desktop on this monitor is maximized or top-snapped
+        struct Walk {
+            mon: windows::Win32::Graphics::Gdi::HMONITOR,
+            mon_rect: RECT,
+            self_pid: u32,
+            maximized: bool,
+        }
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+            let walk = unsafe { &mut *(lp.0 as *mut Walk) };
+            unsafe {
+                if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                    return BOOL(1);
+                }
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == walk.self_pid {
+                    return BOOL(1);
+                }
+                let mut class_buf = [0u16; 64];
+                let len = GetClassNameW(hwnd, &mut class_buf);
+                if len > 0 {
+                    let cname = String::from_utf16_lossy(&class_buf[..len as usize]);
+                    if matches!(cname.as_str(), "Progman" | "WorkerW") {
+                        return BOOL(0); // Hit desktop — stop checking windows behind desktop
+                    }
+                    if matches!(
+                        cname.as_str(),
+                        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow"
+                    ) {
+                        return BOOL(1);
+                    }
+                }
+                if MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != walk.mon {
+                    return BOOL(1);
+                }
+                if IsZoomed(hwnd).as_bool() {
+                    walk.maximized = true;
+                    return BOOL(0);
+                }
+                if IsWindowArranged(hwnd).as_bool() {
+                    let mut r = RECT::default();
+                    if GetWindowRect(hwnd, &mut r).is_ok()
+                        && r.top <= walk.mon_rect.top + 16
+                    {
+                        walk.maximized = true;
+                        return BOOL(0);
+                    }
+                }
+                BOOL(1)
+            }
+        }
+
+        let mut walk = Walk {
+            mon: target_mon,
+            mon_rect: mon,
+            self_pid: std::process::id(),
+            maximized: false,
+        };
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut walk as *mut Walk as isize));
+        (false, walk.maximized)
     }
 }
 
 #[cfg(not(windows))]
-fn is_foreground_fullscreen() -> bool {
-    false
+fn detect_window_states() -> (bool, bool) {
+    (false, false)
 }
 
 #[cfg(windows)]
@@ -456,6 +614,9 @@ fn read_system_state(prev_cpu: &mut Option<(u64, u64, u64)>) -> SystemState {
         brightness_percent: 72,
         mic_muted,
         night_light: false,
+        wifi_on: None,
+        bluetooth_on: None,
+        audio_output_name: "Speakers".into(),
         power_profile: PowerProfile::Balanced,
         cpu_percent,
         memory_percent,

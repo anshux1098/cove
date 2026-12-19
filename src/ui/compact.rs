@@ -15,6 +15,46 @@ pub fn view(s: &IslandState) -> El {
     let is_peek = s.mode == IslandMode::Peek;
     let tok = theme::surface_tokens(s.theme, s.form_factor == FormFactor::DockedNotch);
 
+    if s.is_oled_stealth() {
+        return el()
+            .key("compact-bar")
+            .role("button")
+            .label("Reveal Cove")
+            .hit()
+            .w_full()
+            .h_full()
+            .on_press(|s: &mut IslandState| s.toggle_expand());
+    }
+
+    if s.is_compact_slim() {
+        let filament_col = if s.activity.is_busy() {
+            theme::activity_color(s.activity).alpha(0.85)
+        } else if s.media.playing {
+            s.media
+                .accent_color
+                .unwrap_or_else(|| tok.accent_primary)
+                .alpha(0.85)
+        } else {
+            rune::Color::WHITE.alpha(0.38)
+        };
+        return row()
+            .key("compact-bar")
+            .role("button")
+            .label("Expand Cove")
+            .hit()
+            .w_full()
+            .h_full()
+            .center()
+            .on_press(|s: &mut IslandState| s.toggle_expand())
+            .child(
+                el().key("compact-slim-filament")
+                    .w(124.0)
+                    .h(3.0)
+                    .radius(1.5)
+                    .fill(filament_col),
+            );
+    }
+
     if s.fullscreen_active
         && s.fullscreen_behavior == FullscreenBehavior::MicroTelemetry
         && s.mode == IslandMode::Compact

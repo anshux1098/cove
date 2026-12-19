@@ -16,7 +16,9 @@ use crate::agents::{AgentKind, AgentSession};
 use crate::config::{AppConfig, ScratchpadData};
 use crate::media::lyrics::LyricsTrack;
 use crate::qr_drop::QrDropSession;
+use crate::reminders::Reminder;
 use crate::theme::ThemePreset;
+use crate::win::apps::AppShortcut;
 
 /// Physical form factor of the island at the top of the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,10 +165,60 @@ pub enum DropSection {
     Clip,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaximizedBehavior {
+    #[default]
+    SlimLine,
+    StayNormal,
+}
+
+impl MaximizedBehavior {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SlimLine => "Slim Filament",
+            Self::StayNormal => "Stay Normal",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::SlimLine => Self::StayNormal,
+            Self::StayNormal => Self::SlimLine,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IdlePresence {
+    #[default]
+    Standard,
+    SlimFilament,
+    OledStealth,
+}
+
+impl IdlePresence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::SlimFilament => "Slim Line",
+            Self::OledStealth => "OLED Stealth",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Standard => Self::SlimFilament,
+            Self::SlimFilament => Self::OledStealth,
+            Self::OledStealth => Self::Standard,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlSection {
     #[default]
     Center,
+    Audio,
     Focus,
 }
 
@@ -189,6 +241,30 @@ impl MonitorPolicy {
     }
 }
 
+/// Whether dragging files out of the Drop Shelf copies (keeps on shelf) or moves (removes after drop).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShelfDragMode {
+    #[default]
+    Copy,
+    Move,
+}
+
+impl ShelfDragMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Copy => "Copy",
+            Self::Move => "Move",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            Self::Copy => Self::Move,
+            Self::Move => Self::Copy,
+        }
+    }
+}
+
 /// Active expansion mode of the Dynamic Island.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IslandMode {
@@ -199,6 +275,8 @@ pub enum IslandMode {
     Peek,
     /// Right-click quick control bar.
     QuickMenu,
+    /// 1-line `Alt+Space` command, app launcher & natural reminder omnibar.
+    Omnibar,
     /// Full interactive widget drawer.
     Expanded,
     /// High-priority permission approval prompt.
@@ -305,6 +383,7 @@ pub enum HardwareOsdKind {
     Volume { percent: u8, muted: bool },
     Brightness { percent: u8 },
     MicMute { muted: bool },
+    CapsLock { enabled: bool },
     Power { percent: Option<u8>, charging: bool },
 }
 
@@ -399,7 +478,24 @@ impl MediaState {
     }
 }
 
-/// Snapshot of Windows system metrics (battery, volume, brightness, mic, cpu, memory, clock, weather).
+/// An active Windows audio output device (Speakers, Headphones, Bluetooth, HDMI).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioOutputDevice {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// An app currently playing audio through Windows Core Audio (`IAudioSessionManager2`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppAudioSession {
+    pub exe_key: String,
+    pub name: String,
+    pub volume_percent: u8,
+    pub muted: bool,
+}
+
+/// Snapshot of Windows system metrics (battery, volume, brightness, mic, radios, cpu, memory, clock, weather).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SystemState {
     pub battery_percent: Option<u8>,
@@ -409,6 +505,9 @@ pub struct SystemState {
     pub brightness_percent: u8,
     pub mic_muted: bool,
     pub night_light: bool,
+    pub wifi_on: Option<bool>,
+    pub bluetooth_on: Option<bool>,
+    pub audio_output_name: String,
     pub power_profile: PowerProfile,
     pub cpu_percent: u8,
     pub memory_percent: u8,
@@ -427,6 +526,9 @@ impl Default for SystemState {
             brightness_percent: 72,
             mic_muted: false,
             night_light: false,
+            wifi_on: Some(true),
+            bluetooth_on: Some(true),
+            audio_output_name: "Speakers".into(),
             power_profile: PowerProfile::Balanced,
             cpu_percent: 14,
             memory_percent: 42,
@@ -567,6 +669,8 @@ pub struct IslandState {
     pub ambient_rim_glow: bool,
     pub auto_hide_fullscreen: bool,
     pub fullscreen_behavior: FullscreenBehavior,
+    pub maximized_behavior: MaximizedBehavior,
+    pub idle_presence: IdlePresence,
     pub show_hardware_osd: bool,
     pub show_mascot: bool,
     pub show_lyrics_in_pill: bool,
@@ -582,6 +686,9 @@ pub struct IslandState {
     pub pinned_open: bool,
     pub fullscreen_hidden: bool,
     pub fullscreen_active: bool,
+    pub maximized_active: bool,
+    pub audio_outputs: Vec<AudioOutputDevice>,
+    pub app_audio_sessions: Vec<AppAudioSession>,
     pub room: Room,
     pub dev_sub: DevSection,
     pub drop_sub: DropSection,
@@ -600,12 +707,21 @@ pub struct IslandState {
 
     // Drop Shelf Pro & Local Clipboard History
     pub shelf_items: Vec<ShelfItem>,
+    pub shelf_drag_mode: ShelfDragMode,
     pub shelf_thumb_cache: Option<ImageCache>,
     pub drag_hovering: bool,
     pub dragging_out_idx: Option<usize>,
     pub qr_drop: Option<QrDropSession>,
     pub clipboard_items: Vec<ClipboardEntry>,
+    pub clipboard_filter: TextEdit,
     pub next_clip_id: u64,
+
+    // Alt+Space Omnibar, Installed Apps & Natural-Language Micro-Reminders
+    pub omnibar_edit: TextEdit,
+    pub omnibar_selected: usize,
+    pub installed_apps: Vec<AppShortcut>,
+    pub reminders: Vec<Reminder>,
+    pub next_reminder_id: u64,
 
     // AI Coding Agent Companion (Stage 3 Multi-Session Command Center)
     pub sessions: Vec<AgentSession>,
@@ -676,6 +792,8 @@ impl IslandState {
             ambient_rim_glow: cfg.ambient_rim_glow,
             auto_hide_fullscreen: cfg.auto_hide_fullscreen,
             fullscreen_behavior: cfg.fullscreen_behavior,
+            maximized_behavior: cfg.maximized_behavior,
+            idle_presence: cfg.idle_presence,
             show_hardware_osd: cfg.show_hardware_osd,
             show_mascot: cfg.show_mascot,
             show_lyrics_in_pill: cfg.show_lyrics_in_pill,
@@ -689,6 +807,9 @@ impl IslandState {
             pinned_open: false,
             fullscreen_hidden: false,
             fullscreen_active: false,
+            maximized_active: false,
+            audio_outputs: Vec::new(),
+            app_audio_sessions: Vec::new(),
             room: Room::Now,
             dev_sub: DevSection::Agents,
             drop_sub: DropSection::Shelf,
@@ -703,12 +824,36 @@ impl IslandState {
             confirm_kill_pid: None,
             dnd: false,
             shelf_items: Vec::new(),
+            shelf_drag_mode: ShelfDragMode::Copy,
             shelf_thumb_cache: None,
             drag_hovering: false,
             dragging_out_idx: None,
             qr_drop: None,
             clipboard_items: Vec::new(),
+            clipboard_filter: TextEdit::default(),
             next_clip_id: 1,
+            omnibar_edit: TextEdit::default(),
+            omnibar_selected: 0,
+            installed_apps: Vec::new(),
+            reminders: {
+                if persist_config {
+                    crate::reminders::load_reminders()
+                } else {
+                    Vec::new()
+                }
+            },
+            next_reminder_id: {
+                if persist_config {
+                    crate::reminders::load_reminders()
+                        .iter()
+                        .map(|r| r.id)
+                        .max()
+                        .unwrap_or(0)
+                        + 1
+                } else {
+                    1
+                }
+            },
             sessions: Vec::new(),
             selected_session: 0,
             hook_statuses: Vec::new(),
@@ -765,6 +910,8 @@ impl IslandState {
             ambient_rim_glow: self.ambient_rim_glow,
             auto_hide_fullscreen: self.auto_hide_fullscreen,
             fullscreen_behavior: self.fullscreen_behavior,
+            maximized_behavior: self.maximized_behavior,
+            idle_presence: self.idle_presence,
             show_hardware_osd: self.show_hardware_osd,
             show_mascot: self.show_mascot,
             show_lyrics_in_pill: self.show_lyrics_in_pill,
@@ -782,6 +929,8 @@ impl IslandState {
         self.ambient_rim_glow = cfg.ambient_rim_glow;
         self.auto_hide_fullscreen = cfg.auto_hide_fullscreen;
         self.fullscreen_behavior = cfg.fullscreen_behavior;
+        self.maximized_behavior = cfg.maximized_behavior;
+        self.idle_presence = cfg.idle_presence;
         self.show_hardware_osd = cfg.show_hardware_osd;
         self.show_mascot = cfg.show_mascot;
         self.show_lyrics_in_pill = cfg.show_lyrics_in_pill;
@@ -804,7 +953,7 @@ impl IslandState {
                 DropSection::Clip => WidgetTab::Clip,
             },
             Room::Control => match self.control_sub {
-                ControlSection::Center => WidgetTab::System,
+                ControlSection::Center | ControlSection::Audio => WidgetTab::System,
                 ControlSection::Focus => WidgetTab::Timer,
             },
         };
@@ -832,9 +981,108 @@ impl IslandState {
         self.room = Room::Control;
         self.control_sub = sub;
         self.tab = match sub {
-            ControlSection::Center => WidgetTab::System,
+            ControlSection::Center | ControlSection::Audio => WidgetTab::System,
             ControlSection::Focus => WidgetTab::Timer,
         };
+    }
+
+    pub fn is_compact_slim(&self) -> bool {
+        self.mode == IslandMode::Compact
+            && !self.hovered
+            && !self.fullscreen_active
+            && self.active_osd().is_none()
+            && self.active_port_banner().is_none()
+            && self.active_download_banner().is_none()
+            && self.toast.is_none()
+            && !self.activity.is_busy()
+            && !self.media.playing
+            && !self.timer.running
+            && ((self.maximized_active && self.maximized_behavior == MaximizedBehavior::SlimLine)
+                || self.idle_presence == IdlePresence::SlimFilament)
+    }
+
+    pub fn is_oled_stealth(&self) -> bool {
+        self.mode == IslandMode::Compact
+            && !self.hovered
+            && !self.fullscreen_active
+            && self.idle_presence == IdlePresence::OledStealth
+            && self.active_osd().is_none()
+            && self.active_port_banner().is_none()
+            && self.active_download_banner().is_none()
+            && self.toast.is_none()
+            && !self.activity.is_busy()
+            && !self.media.playing
+            && !self.timer.running
+    }
+
+    pub fn select_audio_output(&mut self, id: String, name: String) {
+        self.system.audio_output_name = name.clone();
+        for dev in &mut self.audio_outputs {
+            dev.is_default = dev.id == id;
+        }
+        crate::win::control::set_default_audio_output_async(id);
+        self.toast = Some(Toast {
+            title: format!("Audio: {name}"),
+            body: "Default output switched".into(),
+            expires_at: Instant::now() + Duration::from_secs(2),
+        });
+    }
+
+    pub fn cycle_next_audio_output(&mut self) {
+        if self.audio_outputs.len() < 2 {
+            self.open_control_sub(ControlSection::Audio);
+            return;
+        }
+        let cur_idx = self
+            .audio_outputs
+            .iter()
+            .position(|d| d.is_default)
+            .unwrap_or(0);
+        let next_idx = (cur_idx + 1) % self.audio_outputs.len();
+        let next_id = self.audio_outputs[next_idx].id.clone();
+        let next_name =
+            crate::win::control::short_audio_name(&self.audio_outputs[next_idx].name);
+        self.select_audio_output(next_id, next_name);
+    }
+
+    pub fn set_app_audio_volume(&mut self, exe_key: &str, percent: u8) {
+        let clamped = percent.min(100);
+        if let Some(app) = self
+            .app_audio_sessions
+            .iter_mut()
+            .find(|a| a.exe_key.eq_ignore_ascii_case(exe_key))
+        {
+            app.volume_percent = clamped;
+            if clamped > 0 {
+                app.muted = false;
+            }
+        }
+        crate::win::control::set_app_volume_async(exe_key.to_owned(), clamped);
+    }
+
+    pub fn toggle_app_audio_mute(&mut self, exe_key: &str) {
+        let mut next_muted = false;
+        if let Some(app) = self
+            .app_audio_sessions
+            .iter_mut()
+            .find(|a| a.exe_key.eq_ignore_ascii_case(exe_key))
+        {
+            app.muted = !app.muted;
+            next_muted = app.muted;
+        }
+        crate::win::control::set_app_mute_async(exe_key.to_owned(), next_muted);
+    }
+
+    pub fn toggle_wifi(&mut self) {
+        let next = !self.system.wifi_on.unwrap_or(false);
+        self.system.wifi_on = Some(next);
+        crate::win::control::set_radio_async(crate::win::control::RadioKind::Wifi, next);
+    }
+
+    pub fn toggle_bluetooth(&mut self) {
+        let next = !self.system.bluetooth_on.unwrap_or(false);
+        self.system.bluetooth_on = Some(next);
+        crate::win::control::set_radio_async(crate::win::control::RadioKind::Bluetooth, next);
     }
 
     pub fn cycle_edge_align(&mut self) {
@@ -1133,6 +1381,91 @@ impl IslandState {
         if idx < self.shelf_items.len() {
             self.shelf_items.remove(idx);
         }
+    }
+
+    pub fn remove_shelf_item_by_path(&mut self, path: &std::path::Path) {
+        self.shelf_items.retain(|i| i.path != path);
+    }
+
+    pub fn toggle_shelf_drag_mode(&mut self) {
+        self.shelf_drag_mode = self.shelf_drag_mode.toggled();
+    }
+
+    pub fn open_omnibar(&mut self) {
+        self.omnibar_edit.text.clear();
+        self.omnibar_selected = 0;
+        self.mode = IslandMode::Omnibar;
+        if let Some(ov) = &self.overlay {
+            ov.request_keys();
+        }
+    }
+
+    pub fn close_omnibar(&mut self) {
+        if self.mode == IslandMode::Omnibar {
+            self.mode = IslandMode::Compact;
+        }
+        if let Some(ov) = &self.overlay {
+            ov.release_keys();
+        }
+    }
+
+    pub fn add_reminder(&mut self, text: String, due_unix_secs: u64, when_label: String) {
+        let id = self.next_reminder_id;
+        self.next_reminder_id += 1;
+        let rem = Reminder {
+            id,
+            text: text.clone(),
+            due_unix_secs,
+            when_label: when_label.clone(),
+            fired: false,
+        };
+        self.reminders.push(rem);
+        self.reminders.sort_by_key(|r| (r.fired, r.due_unix_secs));
+        if self.persist_config {
+            crate::reminders::save_reminders(&self.reminders);
+        }
+        self.toast = Some(Toast {
+            title: format!("Reminder · {when_label}"),
+            body: text,
+            expires_at: Instant::now() + Duration::from_secs(3),
+        });
+    }
+
+    #[allow(dead_code)]
+    pub fn dismiss_reminder(&mut self, id: u64) {
+        self.reminders.retain(|r| r.id != id);
+        if self.persist_config {
+            crate::reminders::save_reminders(&self.reminders);
+        }
+    }
+
+    pub fn check_due_reminders(&mut self, now_unix: u64) -> Vec<Reminder> {
+        let mut fired_now = Vec::new();
+        for rem in &mut self.reminders {
+            if !rem.fired && rem.due_unix_secs <= now_unix {
+                rem.fired = true;
+                fired_now.push(rem.clone());
+            }
+        }
+        if !fired_now.is_empty() {
+            // Keep unfired reminders + recently fired (drop fired older than 24h)
+            self.reminders
+                .retain(|r| !r.fired || now_unix.saturating_sub(r.due_unix_secs) < 86_400);
+            if self.persist_config {
+                crate::reminders::save_reminders(&self.reminders);
+            }
+            if let Some(last) = fired_now.last() {
+                if self.sound_cues && !self.dnd_effective() {
+                    crate::win::sound::play(crate::win::sound::SoundCue::TimerComplete);
+                }
+                self.toast = Some(Toast {
+                    title: format!("⏰ {}", last.text),
+                    body: format!("Due · {}", last.when_label),
+                    expires_at: Instant::now() + Duration::from_secs(8),
+                });
+            }
+        }
+        fired_now
     }
 
     pub fn toggle_qr_drop(&mut self) {
@@ -1480,7 +1813,9 @@ impl IslandState {
             return;
         }
         self.mode = match self.mode {
-            IslandMode::Compact | IslandMode::Peek | IslandMode::QuickMenu => IslandMode::Expanded,
+            IslandMode::Compact | IslandMode::Peek | IslandMode::QuickMenu | IslandMode::Omnibar => {
+                IslandMode::Expanded
+            }
             IslandMode::Expanded | IslandMode::Approval => {
                 self.pinned_open = false;
                 self.save_scratchpad();

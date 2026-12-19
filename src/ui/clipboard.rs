@@ -1,7 +1,7 @@
-use rune::{El, col, el, icon, row, spacer, text};
+use rune::{Cursor, DragItem, El, col, el, icon, row, spacer, text, text_input};
 
 use crate::state::{FormFactor, IslandState};
-use crate::theme::{self, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
+use crate::theme::{self, NOTCH_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
 
 /// Page 5: Local-only Clipboard History + Screen OCR (`Alt+Shift+O`) & Color Picker (`Alt+Shift+C`).
 pub fn view(s: &IslandState) -> El {
@@ -25,47 +25,7 @@ pub fn view(s: &IslandState) -> El {
             .font(theme::font_title())
             .color(TEXT_PRIMARY),
         )
-        .child(spacer())
-        .child(
-            el()
-                .key("clip-ocr-btn")
-                .role("button")
-                .label("Capture Screen OCR")
-                .hit()
-                .h(20.0)
-                .px(8.0)
-                .radius(10.0)
-                .fill(tok.accent_primary.alpha(0.18))
-                .hover_fill(tok.accent_primary.alpha(0.30))
-                .center()
-                .on_press(|s: &mut IslandState| {
-                    s.pinned_open = false;
-                    s.mode = crate::state::IslandMode::Compact;
-                    crate::win::capture::spawn_capture_tool(crate::win::capture::CaptureMode::Ocr);
-                })
-                .child(text("OCR").font(theme::font_caption()).color(tok.accent_primary)),
-        )
-        .child(
-            el()
-                .key("clip-color-btn")
-                .role("button")
-                .label("Screen Color Picker")
-                .hit()
-                .h(20.0)
-                .px(8.0)
-                .radius(10.0)
-                .fill(tok.chip)
-                .hover_fill(tok.chip_hover)
-                .center()
-                .on_press(|s: &mut IslandState| {
-                    s.pinned_open = false;
-                    s.mode = crate::state::IslandMode::Compact;
-                    crate::win::capture::spawn_capture_tool(
-                        crate::win::capture::CaptureMode::ColorPicker,
-                    );
-                })
-                .child(text("Color").font(theme::font_caption()).color(TEXT_PRIMARY)),
-        );
+        .child(spacer());
 
     if !s.clipboard_items.is_empty() {
         header = header.child(
@@ -85,6 +45,17 @@ pub fn view(s: &IslandState) -> El {
         );
     }
 
+    let filter_q = s.clipboard_filter.text.trim().to_ascii_lowercase();
+    let filtered: Vec<_> = s
+        .clipboard_items
+        .iter()
+        .filter(|item| {
+            filter_q.is_empty()
+                || item.preview.to_ascii_lowercase().contains(&filter_q)
+                || item.text.to_ascii_lowercase().contains(&filter_q)
+        })
+        .collect();
+
     let body = if s.clipboard_items.is_empty() {
         col()
             .w_full()
@@ -97,7 +68,7 @@ pub fn view(s: &IslandState) -> El {
                     .color(TEXT_PRIMARY),
             )
             .child(
-                text("Stored strictly in local RAM · Alt+Shift+O (OCR) · Alt+Shift+C (Color)")
+                text("Private RAM only · Skips password managers automatically")
                     .font(theme::font_caption())
                     .color(TEXT_MUTED),
             )
@@ -105,24 +76,69 @@ pub fn view(s: &IslandState) -> El {
         let mut list = col()
             .w_full()
             .grow(1.0)
-            .gap(if tok.cardless { 1.0 } else { 5.0 });
-        for (idx, item) in s.clipboard_items.iter().take(4).enumerate() {
+            .gap(if tok.cardless { 2.0 } else { 4.0 });
+
+        if s.clipboard_items.len() >= 2 || !filter_q.is_empty() {
+            list = list.child(
+                row()
+                    .w_full()
+                    .h(22.0)
+                    .px(8.0)
+                    .radius(8.0)
+                    .fill(if tok.cardless { tok.chip } else { tok.card })
+                    .border(1.0, tok.card_border)
+                    .items_center()
+                    .gap(6.0)
+                    .child(text("⌕").font(theme::font_caption()).color(TEXT_MUTED))
+                    .child(
+                        text_input(&s.clipboard_filter, theme::font_caption().lh(16.0))
+                            .key("clip-filter-input")
+                            .label("Filter clipboard history")
+                            .single_line()
+                            .grow(1.0)
+                            .color(TEXT_PRIMARY)
+                            .placeholder("Filter snippets…", TEXT_MUTED)
+                            .on_edit(|s: &mut IslandState| {
+                                s.pinned_open = true;
+                                &mut s.clipboard_filter
+                            }),
+                    ),
+            );
+        }
+
+        let show_max = if s.clipboard_items.len() >= 2 || !filter_q.is_empty() {
+            3
+        } else {
+            4
+        };
+
+        for (idx, item) in filtered.iter().take(show_max).enumerate() {
             if tok.cardless && idx > 0 {
                 list = list.child(el().w_full().h(1.0).fill(tok.divider));
             }
             let clip_id = item.id;
             let text_to_copy = item.text.clone();
+            let text_for_drag = item.text.clone();
+            let img_for_drag = item.image_path.clone();
             let pinned = item.pinned;
 
             let mut row_el = row()
                 .key(format!("clip-row-{idx}"))
                 .w_full()
-                .h(30.0)
+                .h(27.0)
                 .px(if tok.cardless { 4.0 } else { 10.0 })
                 .gap(7.0)
                 .radius(if tok.dot_matrix_bars { 6.0 } else { 9.0 })
                 .fill(tok.card)
                 .hover_fill(tok.card_hover)
+                .cursor(Cursor::Grab)
+                .drag_out(move |_: &IslandState| {
+                    if let Some(p) = &img_for_drag {
+                        Some(DragItem::new().file(p).opaque(NOTCH_BG))
+                    } else {
+                        Some(DragItem::new().text(&text_for_drag).opaque(NOTCH_BG))
+                    }
+                })
                 .items_center()
                 .child(
                     el()

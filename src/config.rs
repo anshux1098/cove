@@ -2,11 +2,28 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::{EdgeAlign, FormFactor, FullscreenBehavior, MonitorPolicy};
+use crate::state::{
+    EdgeAlign, FormFactor, FullscreenBehavior, IdlePresence, MaximizedBehavior, MonitorPolicy,
+};
 use crate::theme::ThemePreset;
 
-/// Persistent user configuration stored in `%APPDATA%\Cove\config.json`
-/// (automatically migrates/reads legacy `%APPDATA%\RuneIsland\config.json` on first load).
+pub fn data_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let portable = dir.join("data");
+        if portable.is_dir() {
+            return portable;
+        }
+    }
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("Cove")
+}
+
+/// Persistent user configuration stored in `%APPDATA%\Cove\config.json` (or `.\data\config.json` in portable mode).
+/// Automatically reads legacy `%APPDATA%\RuneIsland\config.json` if no Cove config exists yet.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AppConfig {
@@ -17,6 +34,8 @@ pub struct AppConfig {
     pub ambient_rim_glow: bool,
     pub auto_hide_fullscreen: bool,
     pub fullscreen_behavior: FullscreenBehavior,
+    pub maximized_behavior: MaximizedBehavior,
+    pub idle_presence: IdlePresence,
     pub show_hardware_osd: bool,
     pub show_mascot: bool,
     pub show_lyrics_in_pill: bool,
@@ -35,6 +54,8 @@ impl Default for AppConfig {
             ambient_rim_glow: true,
             auto_hide_fullscreen: true,
             fullscreen_behavior: FullscreenBehavior::AutoHide,
+            maximized_behavior: MaximizedBehavior::SlimLine,
+            idle_presence: IdlePresence::Standard,
             show_hardware_osd: true,
             show_mascot: true,
             show_lyrics_in_pill: true,
@@ -47,10 +68,7 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn config_path() -> PathBuf {
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        base.join("Cove").join("config.json")
+        data_dir().join("config.json")
     }
 
     fn legacy_config_path() -> PathBuf {
@@ -100,10 +118,7 @@ pub struct ScratchpadData {
 
 impl ScratchpadData {
     pub fn scratchpad_path() -> PathBuf {
-        let base = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        base.join("Cove").join("scratchpad.json")
+        data_dir().join("scratchpad.json")
     }
 
     pub fn load() -> Self {

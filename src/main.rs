@@ -3,7 +3,9 @@ mod config;
 mod license;
 mod media;
 mod qr_drop;
+mod reminders;
 mod server;
+mod setup;
 mod state;
 mod theme;
 mod ui;
@@ -20,8 +22,9 @@ use rune::{
 
 use crate::config::AppConfig;
 use crate::state::{
-    AgentActivity, ControlSection, DevSection, DropSection, FormFactor, FullscreenBehavior,
-    HardwareOsdKind, IslandMode, IslandState, MonitorPolicy, PowerProfile, Room, WidgetTab,
+    AgentActivity, AppAudioSession, AudioOutputDevice, ControlSection, DevSection, DropSection,
+    FormFactor, FullscreenBehavior, HardwareOsdKind, IslandMode, IslandState,
+    MaximizedBehavior, MonitorPolicy, PowerProfile, Room, WidgetTab,
 };
 use crate::theme::ThemePreset;
 use crate::ui::settings::{SettingsSection, SettingsState};
@@ -258,7 +261,7 @@ fn app_spec() -> AppSpec<IslandState> {
             ("expanded-clip", |s| {
                 s.form_factor = FormFactor::DockedNotch;
                 s.mode = IslandMode::Expanded;
-                s.tab = WidgetTab::Clip;
+                s.open_drop_sub(DropSection::Clip);
                 s.push_clipboard_text("cargo run --release -- --snap preview.png".into());
                 s.toggle_pin_clip(1);
                 s.push_clipboard_text("https://github.com/anomalyco/rune".into());
@@ -367,7 +370,65 @@ fn app_spec() -> AppSpec<IslandState> {
                 s.system.memory_percent = 46;
                 s.system.battery_percent = Some(86);
                 s.system.night_light = true;
+                s.system.wifi_on = Some(true);
+                s.system.bluetooth_on = Some(true);
+                s.system.audio_output_name = "AirPods Pro".into();
                 s.system.power_profile = PowerProfile::Balanced;
+            }),
+            ("cove-audio", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.ambient_rim_glow = true;
+                s.mode = IslandMode::Expanded;
+                s.open_control_sub(ControlSection::Audio);
+                s.system.date_label = "THU 10 DEC".into();
+                s.system.weather_label = Some("24° Clear".into());
+                s.audio_outputs = vec![
+                    AudioOutputDevice {
+                        id: "1".into(),
+                        name: "Headphones (AirPods Pro)".into(),
+                        is_default: true,
+                    },
+                    AudioOutputDevice {
+                        id: "2".into(),
+                        name: "Speakers (Realtek Audio)".into(),
+                        is_default: false,
+                    },
+                ];
+                s.app_audio_sessions = vec![
+                    AppAudioSession {
+                        exe_key: "spotify".into(),
+                        name: "Spotify".into(),
+                        volume_percent: 84,
+                        muted: false,
+                    },
+                    AppAudioSession {
+                        exe_key: "chrome".into(),
+                        name: "Chrome".into(),
+                        volume_percent: 58,
+                        muted: false,
+                    },
+                    AppAudioSession {
+                        exe_key: "discord".into(),
+                        name: "Discord".into(),
+                        volume_percent: 100,
+                        muted: true,
+                    },
+                ];
+            }),
+            ("cove-omnibar", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.ambient_rim_glow = true;
+                s.mode = IslandMode::Omnibar;
+                s.omnibar_edit.text = "review PR in 20m".into();
+            }),
+            ("cove-slim", |s| {
+                s.form_factor = FormFactor::DockedNotch;
+                s.theme = ThemePreset::PureVoid;
+                s.mode = IslandMode::Compact;
+                s.maximized_active = true;
+                s.maximized_behavior = MaximizedBehavior::SlimLine;
             }),
             ("cove-micro-fs", |s| {
                 s.form_factor = FormFactor::DockedNotch;
@@ -426,8 +487,50 @@ fn mirror_app_spec_with(init: fn() -> ui::mirror::MirrorState) -> AppSpec<ui::mi
     AppSpec::new("Cove Pre-Call Mirror", MIRROR_SIZE, init, ui::mirror::view)
 }
 
+fn handle_overlay_key(s: &mut IslandState, key: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    if s.mode == IslandMode::Omnibar {
+        match key.key {
+            rune::Key::Escape => {
+                s.close_omnibar();
+                return true;
+            }
+            rune::Key::Enter => {
+                ui::omnibar::execute_selected(s);
+                return true;
+            }
+            rune::Key::Down => {
+                let count = ui::omnibar::build_results(s).len();
+                if count > 0 {
+                    s.omnibar_selected = (s.omnibar_selected + 1) % count;
+                }
+                return true;
+            }
+            rune::Key::Up => {
+                let count = ui::omnibar::build_results(s).len();
+                if count > 0 {
+                    s.omnibar_selected = (s.omnibar_selected + count - 1) % count;
+                }
+                return true;
+            }
+            _ => {}
+        }
+    } else if key.key == rune::Key::Escape && s.mode == IslandMode::Expanded {
+        s.pinned_open = false;
+        s.save_scratchpad();
+        s.mode = IslandMode::Compact;
+        return true;
+    }
+    false
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--uninstall") {
+        std::process::exit(setup::run_uninstall());
+    }
+    if setup::should_run_setup(&args) {
+        std::process::exit(setup::run_install());
+    }
     if args.get(1).map(String::as_str) == Some("--hook") {
         let code = agents::hooks::run_hook_cli(&args);
         std::process::exit(code);
@@ -487,10 +590,11 @@ fn main() {
                 }),
                 level: OverlayLevel::AboveOverlays,
                 input: OverlayInput::Regions,
-                keys: KeyPolicy::None,
+                keys: KeyPolicy::OnDemand,
                 prewarm: use_gpu,
                 ..Default::default()
             })
+            .on_key(handle_overlay_key)
             .renderer(if use_gpu {
                 RendererKind::Gpu
             } else {
@@ -535,7 +639,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::EdgeAlign;
+    use crate::state::{EdgeAlign, IdlePresence};
     use std::sync::mpsc;
     use rune::{Env, Runtime};
 
@@ -552,6 +656,8 @@ mod tests {
             ambient_rim_glow: false,
             auto_hide_fullscreen: false,
             fullscreen_behavior: FullscreenBehavior::MicroTelemetry,
+            maximized_behavior: MaximizedBehavior::StayNormal,
+            idle_presence: IdlePresence::OledStealth,
             show_hardware_osd: true,
             show_mascot: false,
             show_lyrics_in_pill: false,
@@ -918,5 +1024,93 @@ mod tests {
             Some("-3°C Partly cloudy")
         );
         assert!(win::control::parse_wttr_response("bad").is_none());
+    }
+
+    #[test]
+    fn maximized_filament_oled_stealth_capslock_and_audio_mixer_work() {
+        let mut state = IslandState::default();
+        assert!(!state.is_compact_slim());
+        assert!(!state.is_oled_stealth());
+
+        state.maximized_active = true;
+        assert!(state.is_compact_slim());
+
+        // Playing media expands visibility out of slim mode
+        state.media.playing = true;
+        assert!(!state.is_compact_slim());
+        state.media.playing = false;
+        assert!(state.is_compact_slim());
+
+        // OLED Stealth mode hides cleanly until hovered or OSD triggers
+        state.maximized_active = false;
+        state.idle_presence = IdlePresence::OledStealth;
+        assert!(state.is_oled_stealth());
+        state.hovered = true;
+        assert!(!state.is_oled_stealth());
+        state.hovered = false;
+        state.trigger_osd(HardwareOsdKind::CapsLock { enabled: true });
+        assert!(!state.is_oled_stealth());
+        state.osd = None;
+
+        // Audio output switching & per-app mixer state
+        state.audio_outputs = vec![
+            AudioOutputDevice { id: "a".into(), name: "Speakers (Realtek)".into(), is_default: true },
+            AudioOutputDevice { id: "b".into(), name: "Headphones (Sony)".into(), is_default: false },
+        ];
+        state.cycle_next_audio_output();
+        assert_eq!(state.system.audio_output_name, "Headphones");
+        assert!(state.audio_outputs[1].is_default);
+
+        state.app_audio_sessions = vec![AppAudioSession {
+            exe_key: "spotify".into(),
+            name: "Spotify".into(),
+            volume_percent: 80,
+            muted: false,
+        }];
+        state.toggle_app_audio_mute("spotify");
+        assert!(state.app_audio_sessions[0].muted);
+        state.set_app_audio_volume("spotify", 45);
+        assert_eq!(state.app_audio_sessions[0].volume_percent, 45);
+        assert!(!state.app_audio_sessions[0].muted);
+        assert_eq!(
+            win::control::short_audio_name("Speakers (Realtek(R) Audio)"),
+            "Speakers"
+        );
+    }
+
+    #[test]
+    fn omnibar_natural_reminders_and_shelf_move_mode_work() {
+        let base = 1_700_000_000u64;
+        let r1 = reminders::parse_reminder_at("review PR in 20m", base, (14, 0, 0)).unwrap();
+        assert_eq!(r1.text, "review PR");
+        assert_eq!(r1.due_unix_secs, base + 1200);
+        assert_eq!(r1.when_label, "In 20m");
+
+        let r2 = reminders::parse_reminder_at("call mom 6pm", base, (14, 0, 0)).unwrap();
+        assert_eq!(r2.text, "call mom");
+        assert_eq!(r2.when_label, "Today at 18:00");
+
+        let r3 = reminders::parse_reminder_at("dentist tomorrow 9:30", base, (14, 0, 0)).unwrap();
+        assert_eq!(r3.text, "dentist");
+        assert_eq!(r3.when_label, "Tomorrow at 09:30");
+
+        assert!(reminders::parse_reminder_at("fix bug 2", base, (14, 0, 0)).is_none());
+
+        let mut state = IslandState::default();
+        state.toggle_shelf_drag_mode();
+        assert_eq!(state.shelf_drag_mode, crate::state::ShelfDragMode::Move);
+
+        state.omnibar_edit.text = "call mom 6pm".into();
+        let res = ui::omnibar::build_results(&state);
+        assert!(!res.is_empty());
+        assert!(matches!(res[0].action, ui::omnibar::OmnibarAction::AddReminder(_)));
+
+        state.add_reminder("Check deploy".into(), base + 10, "In 10s".into());
+        assert_eq!(state.reminders.len(), 1);
+        let fired = state.check_due_reminders(base + 15);
+        assert_eq!(fired.len(), 1);
+        assert!(state.reminders[0].fired);
+        state.dismiss_reminder(fired[0].id);
+        assert!(state.reminders.is_empty());
     }
 }

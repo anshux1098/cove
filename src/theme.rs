@@ -105,6 +105,7 @@ pub struct SurfaceTokens {
     pub rim_top: Color,
     pub rim_bottom: Color,
     pub corner_radius_mul: f32,
+    #[allow(dead_code)]
     pub blur_sigma: f32,
     pub accent_primary: Color,
     pub cardless: bool,
@@ -185,11 +186,11 @@ pub fn surface_tokens(preset: ThemePreset, is_notch: bool) -> SurfaceTokens {
         },
         ThemePreset::LiquidGlass => SurfaceTokens {
             preset,
-            fill: srgb(16, 20, 30, 0.72),
-            fill_bottom: Some(srgb(9, 12, 20, 0.78)),
+            fill: srgb(14, 18, 28, 0.56),
+            fill_bottom: Some(srgb(8, 11, 20, 0.62)),
             card: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.085 },
             card_hover: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.145 },
-            card_border: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.18 },
+            card_border: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.22 },
             chip: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.14 },
             chip_hover: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.24 },
             divider: Color { r: 1.0, g: 1.0, b: 1.0, a: 0.12 },
@@ -440,4 +441,28 @@ pub static ICON_CAMERA: Icon = Icon {
     name: "camera",
     view: 24.0,
     body: r#"<rect x="3.5" y="6.5" width="17" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12.5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 6.5l1.2-2h4.6l1.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>"#,
+};
+
+pub static ICON_WIFI: Icon = Icon {
+    name: "wifi",
+    view: 24.0,
+    body: r#"<path d="M3.5 9.5a12.5 12.5 0 0 1 17 0M6.8 13a8 8 0 0 1 10.4 0M10.2 16.5a3.5 3.5 0 0 1 3.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="19.5" r="1.4" fill="currentColor"/>"#,
+};
+
+pub static ICON_BLUETOOTH: Icon = Icon {
+    name: "bluetooth",
+    view: 24.0,
+    body: r#"<path d="M7 7.5l9.5 9-4.5 4V3.5l4.5 4-9.5 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+pub static ICON_HEADPHONES: Icon = Icon {
+    name: "headphones",
+    view: 24.0,
+    body: r#"<path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><rect x="3.5" y="13" width="3.5" height="6" rx="1.6" fill="currentColor"/><rect x="17" y="13" width="3.5" height="6" rx="1.6" fill="currentColor"/>"#,
+};
+
+pub static ICON_CAPSLOCK: Icon = Icon {
+    name: "capslock",
+    view: 24.0,
+    body: r#"<path d="M12 4.5l6.5 6.5h-4v5h-5v-5h-4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><line x1="7" y1="19.5" x2="17" y2="19.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>"#,
 };

@@ -8,6 +8,7 @@ pub mod hud;
 pub mod mascot;
 pub mod mirror;
 pub mod now;
+pub mod omnibar;
 pub mod ports;
 pub mod settings;
 pub mod shelf;
@@ -40,6 +41,8 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
 
     let is_notch = s.form_factor == FormFactor::DockedNotch;
     let tok = theme::surface_tokens(s.theme, is_notch);
+    let is_stealth = s.is_oled_stealth();
+    let is_slim = s.is_compact_slim();
     let is_micro_fs = s.fullscreen_active
         && s.fullscreen_behavior == FullscreenBehavior::MicroTelemetry
         && s.mode == IslandMode::Compact;
@@ -52,7 +55,11 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
 
     let (w, h, base_r) = match s.mode {
         IslandMode::Compact => {
-            if is_micro_fs {
+            if is_stealth {
+                (144.0, 5.0, 2.5)
+            } else if is_slim {
+                (152.0, 7.0, 3.5)
+            } else if is_micro_fs {
                 (198.0, 26.0, 13.0)
             } else if has_osd {
                 (296.0, 38.0, 19.0)
@@ -74,14 +81,24 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
             21.0,
         ),
         IslandMode::QuickMenu => (558.0, 52.0, 24.0),
+        IslandMode::Omnibar => {
+            let count = omnibar::build_results(s).len();
+            let oh = if count == 0 {
+                46.0
+            } else {
+                48.0 + (count as f32 * 32.0) + 12.0
+            };
+            (492.0, oh, 20.0)
+        }
         IslandMode::Approval => (476.0, 182.0, 28.0),
-        IslandMode::Expanded => (476.0, 232.0, 28.0),
+        IslandMode::Expanded => (476.0, 238.0, 28.0),
     };
     let radius = (base_r * tok.corner_radius_mul).min(h * 0.5);
 
     let content = match s.mode {
         IslandMode::Compact | IslandMode::Peek => compact::view(s),
         IslandMode::QuickMenu => quick_menu_view(s),
+        IslandMode::Omnibar => omnibar::view(s),
         IslandMode::Approval => agent::approval_view(s),
         IslandMode::Expanded => expanded_view(s),
     };
@@ -139,14 +156,23 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
         .corners(corners)
         .continuous_corners();
 
-    if let Some(bottom) = tok.fill_bottom {
+    if is_stealth {
+        pill = pill.fill(Color::TRANSPARENT);
+    } else if is_slim {
+        pill = pill.fill(Color {
+            r: 0.01,
+            g: 0.012,
+            b: 0.016,
+            a: 0.88,
+        });
+    } else if let Some(bottom) = tok.fill_bottom {
         pill = pill.gradient(tok.fill, bottom);
     } else {
         pill = pill.fill(tok.fill);
     }
 
     // Cove Horizon Pure Void optical ambient blooms floating in pure #000000 void
-    if s.theme == ThemePreset::PureVoid && !is_micro_fs {
+    if s.theme == ThemePreset::PureVoid && !is_micro_fs && !is_stealth && !is_slim {
         if s.mode == IslandMode::Approval {
             pill = pill.radial_gradient(
                 [0.5, 0.10],
@@ -204,13 +230,28 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
         }
     }
 
-    if tok.blur_sigma > 0.0 && !cx.renderer_kind().is_cpu() {
-        pill = pill.backdrop_blur(tok.blur_sigma);
+    // Windows 11 behind-window HostBackdropBrush Chromatic Liquid Glass (`SystemMaterial::Glass`).
+    if s.theme == ThemePreset::LiquidGlass
+        && !cx.renderer_kind().is_cpu()
+        && !is_stealth
+        && !is_slim
+    {
+        pill = pill.system_material_with(
+            rune::SystemMaterial::Glass,
+            rune::MaterialParams::new()
+                .luminosity_opacity(0.62)
+                .tint_opacity(0.14)
+                .saturation(1.65),
+        );
+    }
+
+    if !is_stealth && !is_slim {
+        pill = pill
+            .border_gradient(rim_width, rim_top, rim_bottom)
+            .shadow(if is_notch { 8.0 } else { 10.0 }, 24.0, SHADOW);
     }
 
     let pill = pill
-        .border_gradient(rim_width, rim_top, rim_bottom)
-        .shadow(if is_notch { 8.0 } else { 10.0 }, 24.0, SHADOW)
         .clip_corners(corners)
         .motion(spring)
         .motion_intent(MotionIntent::OVERSHOOT)
@@ -220,7 +261,7 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
         .on_drop_files::<IslandState>(|s, paths, _tx| s.add_dropped_files(paths))
         .child(content);
 
-    let assembly = if is_notch {
+    let assembly = if is_notch && !is_stealth && !is_slim {
         row()
             .items_start()
             .child(
@@ -242,7 +283,11 @@ pub fn view(s: &IslandState, cx: &mut Cx<IslandState>) -> El {
         .w_full()
         .h_full()
         .items_center()
-        .pt(if is_notch { 0.0 } else { 8.0 })
+        .pt(if is_notch || is_stealth || is_slim {
+            0.0
+        } else {
+            8.0
+        })
         .motion(spring)
         .child(assembly)
 }

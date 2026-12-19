@@ -76,6 +76,44 @@ pub fn view(osd: &HardwareOsd, is_peek: bool, tok: &SurfaceTokens) -> El {
                         .color(color),
                 )
         }
+        HardwareOsdKind::CapsLock { enabled } => {
+            let (color, state_label) = if enabled {
+                (tok.accent_primary, "CAPS ON")
+            } else {
+                (TEXT_SECONDARY, "CAPS OFF")
+            };
+
+            row()
+                .key("hud-capslock")
+                .w_full()
+                .h_full()
+                .px(12.0)
+                .gap(8.0)
+                .items_center()
+                .child(
+                    el()
+                        .size(22.0, 22.0)
+                        .radius(11.0)
+                        .fill(color.alpha(0.16))
+                        .center()
+                        .child(icon(&theme::ICON_CAPSLOCK, 13.0).color(color)),
+                )
+                .child(text("Caps Lock").font(theme::font_body()).color(TEXT_PRIMARY))
+                .child(spacer())
+                .child(
+                    el()
+                        .h(18.0)
+                        .px(8.0)
+                        .radius(9.0)
+                        .fill(color.alpha(0.16))
+                        .center()
+                        .child(
+                            text(state_label)
+                                .font(theme::font_caption())
+                                .color(color),
+                        ),
+                )
+        }
         HardwareOsdKind::MicMute { muted } => {
             let (color, label, glyph) = if muted {
                 (theme::accent_rose(), "Mic Muted", &theme::ICON_MIC_OFF)
